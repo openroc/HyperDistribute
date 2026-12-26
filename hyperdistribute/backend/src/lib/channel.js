@@ -1004,8 +1004,8 @@ class ChannelService extends EventEmitter {
   // Full information about one channel for the "Channel Info" dialog.
   //
   // The dialog shows two different things and must never mix them up:
-  //   - the *local folder* of this device (the files the user can rename and
-  //     delete - it is listed recursively and contains directories as well)
+  //   - the *local folder* of this device (the files the user can delete
+  //     - it is listed recursively and contains directories as well)
   //   - the *drive* of the channel (the content that is actually shared with
   //     the other peers - also listed recursively by hyperdrive)
   // Both listings are capped; the totals are always the real ones.
@@ -1058,11 +1058,11 @@ class ChannelService extends EventEmitter {
 
   // Lists the content of a channel.
   //
-  // The UI shows the files of the *local folder* (it can rename and delete
-  // them), while the channel content itself lives in the drive. Both numbers
-  // are reported so the UI never presents a local directory listing as if it
-  // were the drive content, and the total count always matches the number of
-  // listed entries (the listing itself is capped).
+  // The UI shows the files of the *local folder* (it can delete them), while
+  // the channel content itself lives in the drive. Both numbers are reported
+  // so the UI never presents a local directory listing as if it were the
+  // drive content, and the totals are always the real ones (the listing
+  // itself is capped).
   //
   // `driveListing` carries the names of *every* shared entry, so a file can be
   // marked as shared even if it is not part of the (truncated) listing that is

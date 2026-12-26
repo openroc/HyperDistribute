@@ -663,13 +663,15 @@ function deleteHint(node: FileTreeNode): string {
   const role = channelInfoData.value?.role;
   const shared = resolveOwnership(node) === 'shared';
   const what = node.isDir ? 'folder' : 'file';
+  // Deleting a folder removes everything inside it, so the warning has to say so.
+  const inside = node.isDir ? ' and everything inside it' : '';
   if (role === 'writer' && shared) {
-    return `Deletes the ${what} from the channel - every peer that syncs this channel loses it as well.`;
+    return `Deletes the ${what}${inside} from the channel - every peer that syncs this channel loses it as well.`;
   }
   if (role === 'reader' && shared) {
-    return `Removes only the local copy of the ${what}. It belongs to the channel and comes back with the next sync.`;
+    return `Removes only the local copy of the ${what}${inside}. It belongs to the channel and comes back with the next sync.`;
   }
-  return `Removes only the local copy of the ${what} on this device.`;
+  return `Removes only the local copy of the ${what}${inside} on this device.`;
 }
 
 async function showChannelInfo(ch: ChannelInfo) {
@@ -765,8 +767,11 @@ async function openFolder(target: 'local' | 'storage') {
 }
 
 async function confirmDeleteFile(node: FileTreeNode) {
-  const action = node.isDir ? 'delete folder' : 'delete file';
-  confirmAction('Delete ' + action, `Are you sure you want to delete "${node.path}"?\n\n${deleteHint(node)}`, async () => {
+  const action = node.isDir ? 'folder' : 'file';
+  const question = node.isDir
+    ? `Are you sure you want to delete the folder "${node.path}" and everything inside it?`
+    : `Are you sure you want to delete "${node.path}"?`;
+  confirmAction('Delete ' + action, `${question}\n\n${deleteHint(node)}`, async () => {
     if (!channelInfoData.value) return;
     try {
       await store.deleteFile(channelInfoData.value.id, node.path);
