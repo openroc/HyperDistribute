@@ -2,7 +2,7 @@
 // Electron main process with IPC handlers bridging to ChannelService
 
 const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron');
-const { join, resolve, dirname, isAbsolute } = require('path');
+const { join, resolve, isAbsolute } = require('path');
 const fs = require('fs');
 
 // Chromium derives its roaming app-data directory from the user's home
@@ -289,25 +289,6 @@ async function setupIpcHandlers() {
         return null;
       }
       return result.filePaths[0];
-    });
-
-    handle('file:rename', async (event, { channelId, oldPath, newPath }) => {
-      const validationError = validateChannelPayload({ channelId, oldPath, newPath }, ['channelId', 'oldPath', 'newPath']);
-      if (validationError) throw new Error(validationError);
-      const localPath = channelService.getLocalPath(channelId);
-      if (!localPath) throw new Error('Channel not found');
-      const fullOldPath = resolve(localPath, oldPath);
-      // A new name without any directory part keeps the file in the folder it
-      // currently lives in, instead of moving it to the channel root.
-      const newRelativePath = (newPath.includes('/') || newPath.includes('\\'))
-        ? newPath
-        : join(dirname(fullOldPath), newPath);
-      const fullNewPath = resolve(localPath, newRelativePath);
-      if (!isPathInside(localPath, fullOldPath) || !isPathInside(localPath, fullNewPath)) {
-        throw new Error('Invalid path');
-      }
-      fs.renameSync(fullOldPath, fullNewPath);
-      return true;
     });
 
     handle('file:delete', async (event, { channelId, filePath }) => {

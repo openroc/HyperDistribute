@@ -129,166 +129,166 @@
       </div>
     </div>
 
-    <!-- Info Modal -->
+    <!-- Info Modal - full screen: the content of the channel is the main
+         thing to show, not a small dialog in the middle of the window. -->
     <div class="modal fade" id="infoModal" tabindex="-1">
-      <div class="modal-dialog modal-lg">
+      <div class="modal-dialog modal-fullscreen">
         <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">
+          <div class="modal-header align-items-center">
+            <h5 class="modal-title d-flex align-items-center gap-2 flex-wrap">
+              <i class="bi bi-hdd-network"></i>
               Channel Info
-              <span v-if="channelInfoData" class="fs-6 fw-normal text-muted ms-2">{{ channelInfoData.name }}</span>
+              <span v-if="channelInfoData" class="fs-6 fw-normal text-muted">{{ channelInfoData.name }}</span>
+              <span v-if="channelInfoData" class="badge" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
+                {{ channelInfoData.role }}
+              </span>
+              <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ channelInfoData.status }}</span>
             </h5>
+            <div v-if="channelInfoData" class="d-flex gap-3 flex-wrap ms-3 me-auto small">
+              <span><span class="text-muted">Local size</span> <strong>{{ formatSize(channelInfoData.size) }}</strong></span>
+              <span><span class="text-muted">Uptime</span> <strong>{{ formatUptime(channelInfoData.time) }}</strong></span>
+              <span><span class="text-muted">Drive version</span> <strong>{{ channelInfoData.running ? channelInfoData.version : '—' }}</strong></span>
+              <span><span class="text-muted">Peers</span> <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong></span>
+            </div>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body info-body">
             <div v-if="infoLoading" class="text-center py-4 text-muted">
               <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
               Loading channel information...
             </div>
             <div v-else-if="infoError" class="alert alert-danger mb-0">{{ infoError }}</div>
             <template v-else-if="channelInfoData">
-              <div class="mb-3">
-                <span class="badge me-2" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
-                  {{ channelInfoData.role }}
-                </span>
-                <span class="badge" :class="statusClass(channelInfoData.status)">{{ channelInfoData.status }}</span>
-              </div>
-
-              <!-- Channel ID: the only way to invite somebody into this channel. -->
-              <div class="mb-3">
-                <div class="d-flex justify-content-between align-items-start gap-2">
-                  <div class="me-2">
+              <div class="row g-3 h-100">
+                <!-- Left column: the identity of the channel. -->
+                <div class="col-xl-3 col-lg-4 info-side">
+                  <div class="mb-3">
                     <div class="text-muted small">Channel ID</div>
-                    <code class="text-break d-block">{{ channelInfoData.id }}</code>
-                  </div>
-                  <button class="btn btn-sm btn-outline-secondary text-nowrap" @click="copyToClipboard(channelInfoData.id, 'Channel ID')">
-                    <i class="bi bi-clipboard"></i> Copy ID
-                  </button>
-                </div>
-                <div class="form-text">Share this ID with the peers that should join this channel.</div>
-              </div>
-
-              <div class="row g-2 mb-3">
-                <div class="col-6 col-md-3">
-                  <div class="text-muted small">Local size</div>
-                  <div>{{ formatSize(channelInfoData.size) }}</div>
-                </div>
-                <div class="col-6 col-md-3">
-                  <div class="text-muted small">Uptime</div>
-                  <div>{{ formatUptime(channelInfoData.time) }}</div>
-                </div>
-                <div class="col-6 col-md-3">
-                  <div class="text-muted small">Drive version</div>
-                  <div>{{ channelInfoData.running ? channelInfoData.version : '—' }}</div>
-                </div>
-                <div class="col-6 col-md-3">
-                  <div class="text-muted small">Peers</div>
-                  <div>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</div>
-                </div>
-              </div>
-
-              <div class="mb-3">
-                <div class="d-flex justify-content-between align-items-center gap-2">
-                  <div class="text-muted small">Local folder (this device)</div>
-                  <div class="btn-group btn-group-sm">
-                    <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">Open</button>
-                    <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, 'Folder path')">Copy</button>
-                  </div>
-                </div>
-                <code class="text-break d-block small">{{ channelInfoData.localDataFolder || '—' }}</code>
-              </div>
-
-              <div class="mb-3">
-                <div class="d-flex justify-content-between align-items-center gap-2">
-                  <div class="text-muted small">Local channel storage (copy of the channel data on this device)</div>
-                  <div class="btn-group btn-group-sm">
-                    <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="openFolder('storage')">Open</button>
-                    <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, 'Storage path')">Copy</button>
-                  </div>
-                </div>
-                <code class="text-break d-block small">{{ channelInfoData.storage || '—' }}</code>
-              </div>
-
-              <hr />
-
-              <!-- The shared content of the channel (the drive). -->
-              <div class="d-flex justify-content-between align-items-center mb-1">
-                <strong>Shared content (channel drive)</strong>
-                <span class="text-muted small">
-                  {{ channelInfoData.driveFileCount !== null && channelInfoData.driveFileCount !== undefined
-                      ? `${channelInfoData.driveFileCount} entries`
-                      : (channelInfoData.driveScanFailed ? 'could not be read' : 'drive not available') }}
-                </span>
-              </div>
-              <ul v-if="channelInfoData.driveFiles && channelInfoData.driveFiles.length" class="list-group mb-1" style="max-height:180px;overflow-y:auto">
-                <li v-for="(entry, idx) in channelInfoData.driveFiles" :key="'drive-' + idx"
-                    class="list-group-item d-flex justify-content-between align-items-center py-1">
-                  <span class="text-break me-2">{{ entry.name }}{{ entry.isDir ? '/' : '' }}</span>
-                  <span class="text-muted small text-nowrap">{{ entry.size === null || entry.size === undefined ? '' : formatBytes(entry.size) }}</span>
-                </li>
-              </ul>
-              <p v-else class="text-muted small mb-1">
-                {{ channelInfoData.driveScanFailed
-                    ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
-                    : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
-                        ? 'The drive is only available while the channel is running.'
-                        : 'The channel drive is empty.') }}
-              </p>
-              <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-1">
-                Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} of {{ channelInfoData.driveFileCount }} entries.
-              </p>
-
-              <hr />
-
-              <!-- The local folder: the files the user can rename and delete. -->
-              <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
-                <strong>Local files on this device ({{ channelInfoData.fileCount ?? 0 }})</strong>
-                <input v-model="fileFilter" class="form-control form-control-sm w-auto" placeholder="Filter files" aria-label="Filter files">
-              </div>
-              <p class="text-muted small">
-                <template v-if="channelInfoData.role === 'writer'">
-                  The writer uploads every file of this folder into the channel. Deleting a shared file removes it from the
-                  channel - for this device and for every peer that syncs it.
-                </template>
-                <template v-else>
-                  A reader downloads the channel content into this folder. Local changes are never shared and are overwritten
-                  by the next sync.
-                </template>
-              </p>
-              <ul v-if="filteredLocalFiles.length" class="list-group" style="max-height:220px;overflow-y:auto">
-                <li v-for="(file, idx) in filteredLocalFiles" :key="idx" class="list-group-item d-flex justify-content-between align-items-center py-1">
-                  <div v-if="renamingFile?.oldName === file.name" class="d-flex align-items-center w-100">
-                    <input v-model="renamingFile.name" type="text" class="form-control form-control-sm me-2" @keyup.enter="finishRename" @keyup.escape="cancelRename">
-                    <button class="btn btn-success btn-sm me-1" @click="finishRename"><i class="bi bi-check"></i></button>
-                    <button class="btn btn-secondary btn-sm" @click="cancelRename"><i class="bi bi-x"></i></button>
-                  </div>
-                  <template v-else>
-                    <div class="me-2 text-break">
-                      {{ file.name }}{{ file.isDir ? '/' : '' }}
-                      <span v-if="shareState(file) === 'shared'" class="badge bg-info ms-1" title="Part of the shared channel content">shared</span>
-                      <span v-else-if="shareState(file) === 'local'" class="badge bg-secondary ms-1" title="Only on this device">local</span>
-                      <span v-else class="badge bg-light text-muted border ms-1" title="The channel is stopped - it cannot be told whether this file belongs to the channel">unknown</span>
-                      <span v-if="!file.isDir" class="text-muted small ms-1">{{ formatBytes(file.size) }}</span>
-                    </div>
-                    <div class="btn-group btn-group-sm">
-                      <button v-if="!file.isDir" class="btn btn-outline-primary btn-sm" @click="startRename(file)"
-                              :disabled="isRenameBlocked(file)" :title="isRenameBlocked(file) ? 'A reader cannot rename a file that belongs to the channel - the next sync restores the original name.' : 'Rename'">
-                        <i class="bi bi-pencil"></i>
-                      </button>
-                      <button class="btn btn-outline-danger btn-sm" @click="confirmDeleteFile(file)" :title="deleteHint(file)">
-                        <i class="bi bi-trash"></i>
+                    <div class="d-flex align-items-start gap-2">
+                      <code class="text-break flex-grow-1">{{ channelInfoData.id }}</code>
+                      <button class="btn btn-sm btn-outline-secondary text-nowrap" @click="copyToClipboard(channelInfoData.id, 'Channel ID')">
+                        <i class="bi bi-clipboard"></i> Copy ID
                       </button>
                     </div>
-                  </template>
-                </li>
-              </ul>
-              <p v-else class="text-muted small mb-1">
-                {{ fileFilter ? 'No file matches the filter.' : 'This folder is empty.' }}
-              </p>
-              <p v-if="channelInfoData.fileCountTruncated" class="text-muted small mb-1">
-                Showing the first {{ channelInfoData.files?.length ?? 0 }} of {{ channelInfoData.fileCount }} entries.
-                <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">Load more</button>
-              </p>
+                    <div class="form-text">Share this ID with the peers that should join this channel.</div>
+                  </div>
+
+                  <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                      <div class="text-muted small">Local folder (this device)</div>
+                      <div class="btn-group btn-group-sm">
+                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">Open</button>
+                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, 'Folder path')">Copy</button>
+                      </div>
+                    </div>
+                    <code class="text-break d-block small">{{ channelInfoData.localDataFolder || '—' }}</code>
+                  </div>
+
+                  <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                      <div class="text-muted small">Local channel storage (copy of the channel data on this device)</div>
+                      <div class="btn-group btn-group-sm">
+                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="openFolder('storage')">Open</button>
+                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, 'Storage path')">Copy</button>
+                      </div>
+                    </div>
+                    <code class="text-break d-block small">{{ channelInfoData.storage || '—' }}</code>
+                  </div>
+
+                  <div class="text-muted small">
+                    <template v-if="channelInfoData.role === 'writer'">
+                      The writer uploads every file of the local folder into the channel. Deleting a shared file removes it
+                      from the channel - for this device and for every peer that syncs it.
+                    </template>
+                    <template v-else>
+                      A reader downloads the channel content into the local folder. Local changes are never shared and are
+                      overwritten by the next sync.
+                    </template>
+                  </div>
+                </div>
+
+                <!-- Right column: the content of the channel as a tree. -->
+                <div class="col-xl-9 col-lg-8 info-content">
+                  <!-- The shared content of the channel (the drive). -->
+                  <div class="info-panel">
+                    <div class="d-flex justify-content-between align-items-center gap-2 mb-1 flex-wrap">
+                      <div class="d-flex align-items-center gap-2">
+                        <strong>Shared content (channel drive)</strong>
+                        <span class="badge bg-info">{{ driveCountLabel }}</span>
+                      </div>
+                      <div class="d-flex gap-2 align-items-center">
+                        <input v-model="driveFilter" class="form-control form-control-sm" style="width: 14rem"
+                               placeholder="Filter shared content" aria-label="Filter shared content">
+                        <div class="btn-group btn-group-sm">
+                          <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, true)">Expand all</button>
+                          <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, false)">Collapse all</button>
+                        </div>
+                      </div>
+                    </div>
+                    <ul v-if="driveTree.length" class="list-unstyled tree-root mb-0" role="tree">
+                      <ChannelFileTreeNode
+                        v-for="node in driveTree"
+                        :key="'drive-' + node.path"
+                        :node="node"
+                        :depth="0"
+                        :expanded-paths="driveExpanded"
+                        @toggle="togglePath(driveExpanded, $event)"
+                      />
+                    </ul>
+                    <p v-else class="text-muted small mb-0">
+                      {{ channelInfoData.driveScanFailed
+                          ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
+                          : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
+                              ? 'The drive is only available while the channel is running.'
+                              : 'The channel drive is empty.') }}
+                    </p>
+                    <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-0 mt-1">
+                      Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} entries of the drive
+                      ({{ channelInfoData.driveFileCount }} files in total).
+                    </p>
+                  </div>
+
+                  <!-- The local folder of this device. -->
+                  <div class="info-panel">
+                    <div class="d-flex justify-content-between align-items-center gap-2 mb-1 flex-wrap">
+                      <div class="d-flex align-items-center gap-2">
+                        <strong>Local files on this device</strong>
+                        <span class="badge bg-secondary">{{ localCountLabel }}</span>
+                      </div>
+                      <div class="d-flex gap-2 align-items-center">
+                        <input v-model="fileFilter" class="form-control form-control-sm" style="width: 14rem"
+                               placeholder="Filter local files" aria-label="Filter local files">
+                        <div class="btn-group btn-group-sm">
+                          <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, true)">Expand all</button>
+                          <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, false)">Collapse all</button>
+                        </div>
+                      </div>
+                    </div>
+                    <ul v-if="localTree.length" class="list-unstyled tree-root mb-0" role="tree">
+                      <ChannelFileTreeNode
+                        v-for="node in localTree"
+                        :key="'local-' + node.path"
+                        :node="node"
+                        :depth="0"
+                        :expanded-paths="localExpanded"
+                        deletable
+                        show-ownership
+                        :delete-title="deleteHint(node)"
+                        @toggle="togglePath(localExpanded, $event)"
+                        @delete="confirmDeleteFile"
+                      />
+                    </ul>
+                    <p v-else class="text-muted small mb-0">
+                      {{ fileFilter ? 'No file matches the filter.' : 'This folder is empty.' }}
+                    </p>
+                    <p v-if="channelInfoData.fileCountTruncated" class="text-muted small mb-0 mt-1">
+                      Showing the first {{ channelInfoData.files?.length ?? 0 }} of {{ channelInfoData.fileCount }} entries
+                      ({{ channelInfoData.localFileCount }} files in total).
+                      <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">Load more</button>
+                    </p>
+                  </div>
+                </div>
+              </div>
             </template>
           </div>
           <div class="modal-footer">
@@ -304,9 +304,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue';
 import { Modal, Toast } from 'bootstrap';
 import { useChannelStore, type ChannelInfo } from '../store/channel';
+import ChannelFileTreeNode from '../components/ChannelFileTreeNode.vue';
+import { buildFileTree, filterTreeEntries, countTree, resolveOwnership, type FileTreeNode } from '../lib/fileTree';
 
 const store = useChannelStore();
 const showCreateModal = ref(false);
@@ -318,6 +320,15 @@ const channelInfoData = ref<ChannelInfo | null>(null);
 const infoLoading = ref(false);
 const infoError = ref('');
 const fileFilter = ref('');
+const driveFilter = ref('');
+// The folders that are open. Both sets are reactive, so the tree can be
+// rebuilt every few seconds without losing the state.
+const localExpanded = reactive(new Set<string>());
+const driveExpanded = reactive(new Set<string>());
+// The folders that were already known - only a really new folder is opened
+// automatically, a folder the user closed stays closed.
+const localKnownFolders = new Set<string>();
+const driveKnownFolders = new Set<string>();
 // How many entries of a listing are requested from the backend. The backend
 // caps it (100 by default, 1000 at most).
 const infoLimit = ref(100);
@@ -337,7 +348,6 @@ onMounted(() => {
   if (infoModalEl) {
     infoModalEl.addEventListener('hidden.bs.modal', () => {
       stopInfoRefresh();
-      renamingFile.value = null;
     });
   }
 });
@@ -548,81 +558,118 @@ function confirmDelete(ch: ChannelInfo) {
   });
 }
 
-// File rename and delete
-const renamingFile = ref<{ name: string, oldName: string } | null>(null);
-const deleteConfirmFile = ref<{ name: string } | null>(null);
+// ---------------------------------------------------------------------------
+// The two file trees of the dialog
+// ---------------------------------------------------------------------------
 
-// Names of the entries that are part of the shared channel content. The local
-// folder of a reader can also contain files that were never shared - those
-// must not be presented as channel content.
-const sharedNames = computed(() => {
-  const names = new Set<string>();
-  for (const entry of channelInfoData.value?.driveFiles ?? []) {
-    names.add(normalizeEntryName(entry.name));
+// The flat listings that the backend reports.
+const localEntries = computed(() => channelInfoData.value?.files ?? []);
+const driveEntries = computed(() => channelInfoData.value?.driveFiles ?? []);
+
+// The trees. The filter runs on the flat entries, so the folders of a
+// matching file stay in the tree.
+const localTree = computed<FileTreeNode[]>(() =>
+  buildFileTree(filterTreeEntries(localEntries.value, fileFilter.value)));
+const driveTree = computed<FileTreeNode[]>(() =>
+  buildFileTree(filterTreeEntries(driveEntries.value, driveFilter.value)));
+
+// The labels with the counts. Without a filter they are the real numbers of
+// the channel, with a filter they describe what is shown.
+const localCountLabel = computed(() => {
+  const info = channelInfoData.value;
+  if (!info) return '0 files';
+  const counts = countTree(localTree.value);
+  if (fileFilter.value.trim()) {
+    return `${counts.fileCount} of ${info.localFileCount ?? counts.fileCount} files`;
   }
-  return names;
+  return `${info.localFileCount ?? counts.fileCount} files, ${info.localDirCount ?? counts.dirCount} folders`;
 });
 
-const filteredLocalFiles = computed(() => {
-  const files = channelInfoData.value?.files ?? [];
-  const filter = fileFilter.value.trim().toLowerCase();
-  if (!filter) return files;
-  return files.filter(f => f.name.toLowerCase().includes(filter));
+const driveCountLabel = computed(() => {
+  const info = channelInfoData.value;
+  if (!info) return '—';
+  if (info.driveFileCount === null || info.driveFileCount === undefined) {
+    return info.driveScanFailed ? 'could not be read' : 'drive not available';
+  }
+  const counts = countTree(driveTree.value);
+  if (driveFilter.value.trim()) {
+    return `${counts.fileCount} of ${info.driveFileCount} files`;
+  }
+  return `${info.driveFileCount} files, ${info.driveDirCount ?? counts.dirCount} folders`;
 });
 
-function normalizeEntryName(name: string) {
-  const withoutSlash = name.startsWith('/') ? name.slice(1) : name;
-  return withoutSlash.endsWith('/') ? withoutSlash.slice(0, -1) : withoutSlash;
+// Opens or closes one folder.
+function togglePath(set: Set<string>, path: string) {
+  if (set.has(path)) {
+    set.delete(path);
+  } else {
+    set.add(path);
+  }
 }
 
-// Is the drive of the channel available? If the channel is stopped there is
-// no drive, and then it simply cannot be told which files belong to the
-// channel - the UI must not claim that they are local only.
-function isDriveAvailable(): boolean {
-  const count = channelInfoData.value?.driveFileCount;
-  return count !== null && count !== undefined;
-}
-
-// A local file is "shared" when the channel drive contains an entry with the
-// same name. A directory is shared when the drive contains entries below it.
-// The result is 'unknown' when the drive is not available.
-function shareState(file: { name: string, isDir?: boolean, shared?: boolean }): 'shared' | 'local' | 'unknown' {
-  // The backend marks every local file as shared or local - it knows the
-  // names of all shared entries, even the ones that are not part of the
-  // (truncated) listing that is shown here.
-  if (typeof file.shared === 'boolean') return file.shared ? 'shared' : 'local';
-  if (!isDriveAvailable()) return 'unknown';
-  const name = normalizeEntryName(file.name);
-  if (sharedNames.value.has(name)) return 'shared';
-  if (file.isDir || file.name.endsWith('/')) {
-    const prefix = name + '/';
-    for (const entry of channelInfoData.value?.driveFiles ?? []) {
-      if (normalizeEntryName(entry.name).startsWith(prefix)) return 'shared';
+// Opens or closes every folder of a tree.
+function toggleAll(tree: FileTreeNode[], set: Set<string>, expand: boolean) {
+  const walk = (nodes: FileTreeNode[]) => {
+    for (const node of nodes) {
+      if (!node.isDir) continue;
+      if (expand) {
+        set.add(node.path);
+      } else {
+        set.delete(node.path);
+      }
+      walk(node.children);
     }
+  };
+  walk(tree);
+}
+
+// A folder that appears for the first time is opened - a new folder in the
+// channel should be visible without a click. A folder that the user closed
+// stays closed, even when the listing is rebuilt every few seconds.
+function collectFolders(nodes: FileTreeNode[]): string[] {
+  const paths: string[] = [];
+  const walk = (list: FileTreeNode[]) => {
+    for (const node of list) {
+      if (!node.isDir) continue;
+      paths.push(node.path);
+      walk(node.children);
+    }
+  };
+  walk(nodes);
+  return paths;
+}
+
+watch(localTree, (tree) => {
+  const paths = collectFolders(tree);
+  for (const path of paths) {
+    if (!localKnownFolders.has(path)) localExpanded.add(path);
   }
-  return 'local';
-}
+  localKnownFolders.clear();
+  for (const path of paths) localKnownFolders.add(path);
+});
 
-function isSharedFile(file: { name: string, isDir?: boolean, shared?: boolean }): boolean {
-  return shareState(file) === 'shared';
-}
+watch(driveTree, (tree) => {
+  const paths = collectFolders(tree);
+  for (const path of paths) {
+    if (!driveKnownFolders.has(path)) driveExpanded.add(path);
+  }
+  driveKnownFolders.clear();
+  for (const path of paths) driveKnownFolders.add(path);
+});
 
-// A reader must not rename a file that belongs to the channel: the next sync
-// restores the original name, so the rename would silently disappear.
-function isRenameBlocked(file: { name: string }): boolean {
-  return channelInfoData.value?.role === 'reader' && isSharedFile(file);
-}
-
-function deleteHint(file: { name: string }): string {
+// What the delete button does - it depends on the role of this device and
+// on the ownership of the entry.
+function deleteHint(node: FileTreeNode): string {
   const role = channelInfoData.value?.role;
-  const shared = isSharedFile(file);
+  const shared = resolveOwnership(node) === 'shared';
+  const what = node.isDir ? 'folder' : 'file';
   if (role === 'writer' && shared) {
-    return 'Deletes the file from the channel - every peer that syncs this channel loses it as well.';
+    return `Deletes the ${what} from the channel - every peer that syncs this channel loses it as well.`;
   }
   if (role === 'reader' && shared) {
-    return 'Removes only the local copy. The file belongs to the channel and comes back with the next sync.';
+    return `Removes only the local copy of the ${what}. It belongs to the channel and comes back with the next sync.`;
   }
-  return 'Removes only the local copy on this device.';
+  return `Removes only the local copy of the ${what} on this device.`;
 }
 
 async function showChannelInfo(ch: ChannelInfo) {
@@ -630,8 +677,12 @@ async function showChannelInfo(ch: ChannelInfo) {
   infoError.value = '';
   infoLoading.value = true;
   fileFilter.value = '';
+  driveFilter.value = '';
   infoLimit.value = 100;
-  renamingFile.value = null;
+  localExpanded.clear();
+  driveExpanded.clear();
+  localKnownFolders.clear();
+  driveKnownFolders.clear();
 
   // The dialog opens right away and shows a spinner - the listing of the
   // local folder and of the drive can take a moment.
@@ -681,8 +732,7 @@ async function loadMoreFiles() {
 function startInfoRefresh() {
   stopInfoRefresh();
   infoRefreshTimer = window.setInterval(() => {
-    // Never overwrite the state while the user is renaming a file.
-    if (infoLoading.value || renamingFile.value) return;
+    if (infoLoading.value) return;
     if (!channelInfoData.value) return;
     loadChannelInfo(channelInfoData.value.id).catch(() => {});
   }, 5000);
@@ -714,44 +764,50 @@ async function openFolder(target: 'local' | 'storage') {
   }
 }
 
-function startRename(file: { name: string, isDir?: boolean }) {
-  renamingFile.value = { name: file.name, oldName: file.name };
-}
-
-async function finishRename() {
-  if (!renamingFile.value || !channelInfoData.value) return;
-  const oldPath = renamingFile.value.oldName;
-  const newPath = renamingFile.value.name;
-  if (oldPath === newPath) {
-    renamingFile.value = null;
-    return;
-  }
-  try {
-    await store.renameFile(channelInfoData.value.id, oldPath, newPath);
-    renamingFile.value = null;
-    await refreshChannelInfo();
-    showToast(`${oldPath} renamed to ${newPath}`);
-  } catch (err) {
-    showToast('Rename failed: ' + err, true);
-  }
-}
-
-function cancelRename() {
-  renamingFile.value = null;
-}
-
-async function confirmDeleteFile(file: { name: string, isDir?: boolean }) {
-  const isDir = file.isDir || file.name.endsWith('/');
-  const action = isDir ? 'delete folder' : 'delete file';
-  confirmAction('Delete ' + action, `Are you sure you want to delete "${file.name}"?\n\n${deleteHint(file)}`, async () => {
+async function confirmDeleteFile(node: FileTreeNode) {
+  const action = node.isDir ? 'delete folder' : 'delete file';
+  confirmAction('Delete ' + action, `Are you sure you want to delete "${node.path}"?\n\n${deleteHint(node)}`, async () => {
     if (!channelInfoData.value) return;
     try {
-      await store.deleteFile(channelInfoData.value.id, file.name.replace(/\/$/, ''));
+      await store.deleteFile(channelInfoData.value.id, node.path);
       await refreshChannelInfo();
-      showToast(`${file.name} deleted`);
+      showToast(`${node.path} deleted`);
     } catch (err) {
       showToast('Delete failed: ' + err, true);
     }
   });
 }
 </script>
+
+<style scoped>
+.info-body {
+  overflow: auto;
+}
+
+.info-side {
+  border-right: 1px solid rgba(128, 128, 128, 0.25);
+  padding-right: 1rem;
+}
+
+.info-content {
+  min-width: 0;
+}
+
+.info-panel {
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 6px;
+  padding: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.info-panel:last-child {
+  margin-bottom: 0;
+}
+
+.tree-root {
+  max-height: 38vh;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+}
+</style>

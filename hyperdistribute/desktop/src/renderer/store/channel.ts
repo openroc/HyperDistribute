@@ -42,10 +42,17 @@ export interface ChannelInfo {
   files?: ChannelFile[];
   // Total number of files in the local folder (may be larger than files.length).
   fileCount?: number;
+  // The number of files and the number of folders of the local folder - the
+  // real totals, even when the listing itself was capped.
+  localFileCount?: number;
+  localDirCount?: number;
   // True when the listing was capped and files[] is only a subset.
   fileCountTruncated?: boolean;
-  // Number of entries in the drive (the channel content itself).
+  // The number of files in the drive (the channel content itself). null when
+  // the drive is not available (the channel is stopped).
   driveFileCount?: number | null;
+  // The number of folders in the drive - null when the drive is not available.
+  driveDirCount?: number | null;
   // True when the drive listing was capped and driveFiles[] is only a subset.
   driveFileCountTruncated?: boolean;
   // The listed entries of the drive.
@@ -118,12 +125,6 @@ export const useChannelStore = defineStore('channel', () => {
     return result;
   }
 
-  async function renameFile(id: string, oldPath: string, newPath: string) {
-    const electron = getElectron();
-    if (!electron) throw new Error('IPC not available');
-    return await electron.ipcRenderer.invoke(IPC_CHANNELS.FILE_RENAME, { channelId: id, oldPath, newPath });
-  }
-
   async function deleteFile(id: string, filePath: string) {
     const electron = getElectron();
     if (!electron) throw new Error('IPC not available');
@@ -168,7 +169,6 @@ export const useChannelStore = defineStore('channel', () => {
     startChannel,
     stopChannel,
     addFile,
-    renameFile,
     deleteFile,
     getChannelInfo,
     openChannelFolder,

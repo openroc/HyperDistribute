@@ -1,0 +1,170 @@
+<!-- desktop/src/renderer/components/ChannelFileTreeNode.vue -->
+<!--
+  One node of a file tree. The component renders itself recursively, so a
+  folder shows its children below its own row.
+-->
+<template>
+  <li class="tree-node">
+    <div class="tree-row" :style="{ paddingLeft: `${depth * 16 + 8}px` }">
+      <button
+        v-if="node.isDir"
+        type="button"
+        class="btn btn-sm btn-link tree-toggle p-0 me-1"
+        :aria-expanded="expanded ? 'true' : 'false'"
+        :title="expanded ? 'Collapse' : 'Expand'"
+        @click="toggle"
+      >
+        <i :class="expanded ? 'bi bi-chevron-down' : 'bi bi-chevron-right'"></i>
+      </button>
+      <span v-else class="tree-toggle-spacer me-1"></span>
+
+      <i :class="node.isDir ? 'bi bi-folder-fill tree-dir' : 'bi bi-file-earmark tree-file'" class="me-1"></i>
+      <span class="tree-name text-break" :title="node.path">{{ node.name }}</span>
+
+      <span v-if="node.isDir" class="badge bg-secondary ms-2 tree-count">
+        {{ node.fileCount }} {{ node.fileCount === 1 ? 'file' : 'files' }}
+      </span>
+      <span v-if="node.isDir && node.dirCount" class="badge bg-secondary ms-1 tree-count">
+        {{ node.dirCount }} {{ node.dirCount === 1 ? 'folder' : 'folders' }}
+      </span>
+
+      <span class="ms-auto text-muted small text-nowrap ms-2">{{ formatBytes(node.isDir ? node.totalSize : node.size) }}</span>
+
+      <span v-if="showOwnership" class="badge ms-2 tree-count" :class="ownershipClass(node)">
+        {{ ownershipLabel(node) }}
+      </span>
+
+      <button
+        v-if="deletable"
+        type="button"
+        class="btn btn-sm btn-outline-danger ms-2"
+        :title="deleteTitle"
+        @click="$emit('delete', node)"
+      >
+        <i class="bi bi-trash"></i>
+      </button>
+    </div>
+
+    <ul v-if="node.isDir && expanded && node.children.length" class="list-unstyled mb-0">
+      <ChannelFileTreeNode
+        v-for="child in node.children"
+        :key="child.path"
+        :node="child"
+        :depth="depth + 1"
+        :expanded-paths="expandedPaths"
+        :deletable="deletable"
+        :show-ownership="showOwnership"
+        :delete-title="deleteTitle"
+        @toggle="$emit('toggle', $event)"
+        @delete="$emit('delete', $event)"
+      />
+    </ul>
+    <p v-else-if="node.isDir && expanded" class="tree-empty ms-4 mb-0">Empty folder</p>
+  </li>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { FileTreeNode } from '../lib/fileTree';
+import { resolveOwnership } from '../lib/fileTree';
+
+// The component renders itself recursively - the name is needed for that.
+defineOptions({ name: 'ChannelFileTreeNode' });
+
+const props = defineProps<{
+  node: FileTreeNode;
+  depth: number;
+  // The paths of the folders that are open. The set is reactive, so the
+  // tree can be rebuilt (every few seconds) without losing the state.
+  expandedPaths: Set<string>;
+  // The local folder can be deleted, the drive content is read only.
+  deletable?: boolean;
+  showOwnership?: boolean;
+  deleteTitle?: string;
+}>();
+
+const emit = defineEmits<{
+  (e: 'toggle', path: string): void;
+  (e: 'delete', node: FileTreeNode): void;
+}>();
+
+const expanded = computed(() => props.expandedPaths.has(props.node.path));
+
+function toggle() {
+  emit('toggle', props.node.path);
+}
+
+function formatBytes(bytes: number | null | undefined) {
+  if (bytes === null || bytes === undefined) return '';
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+
+// The ownership of a local file: shared with the channel, only on this
+// device, or unknown (the channel is stopped and cannot tell).
+function ownershipLabel(node: FileTreeNode): string {
+  return resolveOwnership(node);
+}
+
+function ownershipClass(node: FileTreeNode): string {
+  const state = resolveOwnership(node);
+  if (state === 'shared') return 'bg-info';
+  if (state === 'local') return 'bg-secondary';
+  return 'bg-light text-muted border';
+}
+</script>
+
+<style scoped>
+.tree-node {
+  list-style: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding-top: 1px;
+  padding-bottom: 1px;
+  border-radius: 4px;
+}
+
+.tree-row:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.tree-toggle {
+  width: 1.1rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tree-toggle-spacer {
+  display: inline-block;
+  width: 1.1rem;
+}
+
+.tree-name {
+  min-width: 0;
+}
+
+.tree-dir {
+  color: #f0b429;
+}
+
+.tree-file {
+  color: #8ab4f8;
+}
+
+.tree-count {
+  font-weight: 500;
+}
+
+.tree-empty {
+  color: var(--bs-secondary-color, #6c757d);
+  font-size: 0.8125rem;
+}
+</style>

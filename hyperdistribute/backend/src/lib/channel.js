@@ -1036,8 +1036,13 @@ class ChannelService extends EventEmitter {
       files: listing.files,
       fileCount: listing.total,
       fileCountTruncated: listing.truncated,
+      // Files and folders of the local folder - the real totals, even when
+      // the listing itself is capped.
+      localFileCount: listing.fileTotal,
+      localDirCount: listing.dirTotal,
       // null = the drive is not available (channel stopped) -> nothing to show.
-      driveFileCount: driveListing.total,
+      driveFileCount: driveListing.total === null ? null : driveListing.fileTotal,
+      driveDirCount: driveListing.total === null ? null : driveListing.dirTotal,
       driveFileCountTruncated: driveListing.truncated,
       driveFiles: driveListing.files,
       // The drive exists but could not be read completely.
@@ -1108,6 +1113,11 @@ class ChannelService extends EventEmitter {
     }
 
     const total = files.length;
+    // The counts are taken over the *whole* listing, before it is capped, so
+    // the UI can show the real number of files and folders even when only a
+    // part of the listing fits into the answer.
+    const fileTotal = files.filter((f) => !f.isDir).length;
+    const dirTotal = total - fileTotal;
     const maxListed = this._normalizeListLimit(limit);
     const listed = files.slice(0, maxListed);
 
@@ -1115,6 +1125,8 @@ class ChannelService extends EventEmitter {
       files: listed,
       total,
       truncated: total > listed.length,
+      fileTotal,
+      dirTotal,
     };
   }
 
@@ -1146,7 +1158,7 @@ class ChannelService extends EventEmitter {
   async _listDriveEntries(channelId, limit = DEFAULT_FILE_LIST_LIMIT) {
     const inst = this.instances.get(channelId);
     if (!inst || !inst.drive) {
-      return { files: [], total: null, truncated: false, names: null, dirNames: null, failed: false };
+      return { files: [], total: null, truncated: false, fileTotal: 0, dirTotal: 0, names: null, dirNames: null, failed: false };
     }
 
     // The scan walks the whole drive, so it is only repeated when the drive
@@ -1172,6 +1184,10 @@ class ChannelService extends EventEmitter {
       files,
       total: scan.total,
       truncated: scan.total === null ? false : scan.total > files.length,
+      // The number of files (the drive can also contain folder entries).
+      fileTotal: scan.fileTotal,
+      // The number of folders - every directory on the way to a file counts.
+      dirTotal: scan.dirNames ? scan.dirNames.size : 0,
       names: scan.names,
       dirNames: scan.dirNames,
       failed: !!scan.failed,
@@ -1189,6 +1205,7 @@ class ChannelService extends EventEmitter {
     const names = new Set();
     const dirNames = new Set();
     let total = 0;
+    let fileTotal = 0;
     try {
       for await (const entry of drive.list('/')) {
         if (!entry || !entry.key) continue;
@@ -1204,16 +1221,22 @@ class ChannelService extends EventEmitter {
           dirNames.add(parts.slice(0, i).join('/'));
         }
         const blob = entry.value ? entry.value.blob : null;
+        const isDir = !blob;
+        if (isDir) {
+          dirNames.add(name);
+        } else {
+          fileTotal++;
+        }
         files.push({
           name,
           size: blob && typeof blob.byteLength === 'number' ? blob.byteLength : null,
-          isDir: !blob,
+          isDir,
         });
       }
     } catch (_) {
-      return { files: [], total: null, names: null, dirNames: null, failed: true };
+      return { files: [], total: null, fileTotal: 0, names: null, dirNames: null, failed: true };
     }
-    return { files, total, names, dirNames, failed: false };
+    return { files, total, fileTotal, names, dirNames, failed: false };
   }
 
   getLocalPath(id) {

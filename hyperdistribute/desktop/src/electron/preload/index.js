@@ -28,7 +28,6 @@ try {
     CONFIG_SET: 'config:set',
     APP_QUIT: 'app:quit',
     DIALOG_SELECT_FOLDER: 'dialog:selectFolder',
-    FILE_RENAME: 'file:rename',
     FILE_DELETE: 'file:delete',
   };
 
