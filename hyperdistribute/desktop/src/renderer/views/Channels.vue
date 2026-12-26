@@ -666,7 +666,12 @@ function deleteHint(node: FileTreeNode): string {
   // Deleting a folder removes everything inside it, so the warning has to say so.
   const inside = node.isDir ? ' and everything inside it' : '';
   if (role === 'writer' && shared) {
-    return `Deletes the ${what}${inside} from the channel - every peer that syncs this channel loses it as well.`;
+    // A folder is deleted with everything inside it; the peers lose the
+    // content, but an empty folder can stay behind in their local copy.
+    if (node.isDir) {
+      return `Deletes the folder and everything inside it from the channel - every peer that syncs this channel loses the content as well.`;
+    }
+    return `Deletes the ${what} from the channel - every peer that syncs this channel loses it as well.`;
   }
   if (role === 'reader' && shared) {
     return `Removes only the local copy of the ${what}${inside}. It belongs to the channel and comes back with the next sync.`;
