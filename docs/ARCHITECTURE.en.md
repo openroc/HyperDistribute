@@ -1,0 +1,571 @@
+# HyperDistribute Architecture
+
+> Last updated: 2026-12-26
+> Code location: `H:\code\hyperdistribute\hyperdistribute` (repository root `H:\code\hyperdistribute`)
+> Basis: all **14 source files** (backend 4 / desktop 9 / shared 1)
+> Status: **calibrated against the 2026-12-26 fixes** — Critical C1–C6, High H1–H9, Medium M1–M8 and Low are all addressed (see §12).
+
+---
+
+## 1. What it is
+
+HyperDistribute is a **P2P distributed file synchronization system** built on **Hypercore / Hyperdrive / Hyperswarm**. It ships two front ends over one shared core:
+
+- **TUI**: `backend`, based on blessed / blessed-contrib.
+- **Desktop GUI**: `desktop`, based on Vue 3 + Pinia + Bootstrap.
+
+The core model is the **channel**:
+
+| Role | Meaning | Permissions |
+|------|---------|-------------|
+| `writer` | Owner. The channel ID is a Hyperdrive key; whoever holds it may write. | May write files; one-way sync from the local folder into the channel. |
+| `reader` | Subscriber. Joins with the 64-hex channel ID, read-only. | Cannot write; one-way mirror from the channel into the local folder. |
+
+Synchronization relies on Hyperdrive (versioned filesystem) and MirrorDrive (diff engine between a local folder and a drive).
+
+---
+
+## 2. Technology stack
+
+| Layer | Technology |
+|-------|------------|
+| P2P storage | `hypercore` 11.x, `hyperdrive` 13.x, `corestore` 7.x, `hyperbee` (via hyperdrive) |
+| Discovery | `hyperswarm` 4.x (DHT + relay, NAT traversal) |
+| Folder mirroring | `mirror-drive` 1.x, `localdrive` 2.x |
+| File watching | `chokidar` 4.x |
+| Logging | `console.log` + TUI log panel (`log4js` is still declared but **unused**, see §9) |
+| Backend CLI | `commander` 14.x |
+| TUI | `blessed` 0.1.x, `blessed-contrib` 4.x |
+| Desktop | `electron` 35.7.5, `vue` 3.5, `pinia` 2.x, `vue-router` 4.x |
+| Build | `vite` 5, `vite-plugin-electron`, `vite-plugin-electron-renderer`, `electron-builder` 24.13.3 |
+| UI styling | `bootstrap` 5.3.6 + `bootstrap-icons` (**bundled locally**, no CDN) |
+
+> Bootstrap is now imported locally in `desktop/src/renderer/main.ts`; the font files end up in `dist/assets/`. The UI works offline and behind firewalls.
+
+---
+
+## 3. Directory layout
+
+```
+H:\code\hyperdistribute
+├── docs/                         ← this document
+├── README.md                     ← English project overview
+└── hyperdistribute/              ← application code (npm workspaces root)
+    ├── package.json              ← workspaces: backend / desktop / shared
+    ├── package-lock.json         ← lockfile (staged into desktop/ during packaging, §10)
+    ├── backend/                  ← Node.js core + TUI
+    │   ├── package.json
+    │   └── src/
+    │       ├── main.cjs          ← CLI entry (commander) + TUI bootstrap
+    │       └── lib/
+    │           ├── channel.js     ← ChannelService — all business logic
+    │           ├── config.js      ← ~/.hyperdistribute/config.json access
+    │           └── screen.js      ← blessed TUI
+    ├── desktop/                  ← Electron + Vue desktop app
+    │   ├── index.html            ← renderer HTML (bootstrap imported locally)
+    │   ├── vite.config.ts
+    │   ├── scripts/
+    │   │   ├── prepare-backend.js ← vendors backend/shared sources into the package
+    │   │   └── generate-icons.js  ← writes build/icon.png|.ico|.icns
+    │   ├── src/
+    │   │   ├── electron/
+    │   │   │   ├── main/
+    │   │   │   │   ├── index.ts  ← main-process entry (imports './electron.js')
+    │   │   │   │   └── electron.js← window creation + IPC handlers
+    │   │   │   └── preload/
+    │   │   │       └── index.js  ← contextBridge whitelist → window.electron
+    │   │   └── renderer/
+    │   │       ├── main.ts       ← Vue bootstrap (Pinia + Router + local bootstrap)
+    │   │       ├── App.vue       ← frameless title bar
+    │   │       ├── router/index.ts
+    │   │       ├── lib/api.ts    ← IPC constants + global types + invoke wrappers
+    │   │       ├── store/channel.ts ← Pinia store
+    │   │       └── views/Channels.vue ← the single page
+    │   ├── vendor/               ← generated at build time: backend/src + shared (≈43 KB)
+    │   └── build/                ← generated at build time: icon.png / icon.ico / icon.icns
+    └── shared/
+        └── index.js              ← IPC channel names, roles/states, default paths
+```
+
+> ⚠️ `shared/` has **no `package.json`**, so npm silently skips it as a workspace (no error). The code imports it by relative path (`require('../../../shared/index.js')`), and the `vendor/` layout deliberately keeps the same directory depth so that path still resolves inside the packaged app.
+
+---
+
+## 4. Modules
+
+### 4.1 `shared/index.js` — shared constants
+
+`IPC_CHANNELS` (whitelist), `CHANNEL_ROLE` (`writer`/`reader`), `CHANNEL_STATUS`
+(`stopped`/`starting`/`running`/`stopping`), `DEFAULT_CONFIG_PATH`, `DEFAULT_DATA_PATH`.
+
+> The same IPC list is duplicated in `desktop/src/electron/preload/index.js`,
+> `desktop/src/renderer/lib/api.ts` and `shared/index.js` (the renderer is a
+> browser context and cannot import CJS). Change a name in all three.
+
+### 4.2 `backend/src/lib/config.js` — configuration
+
+| Item | Value |
+|------|-------|
+| Config file | `~/.hyperdistribute/config.json` |
+| Default data root | `~/.hyperdistribute/data` (overridable via `data_path`, `~` expanded) |
+
+```jsonc
+{
+  "default_channel_id": "<64-hex-id>",
+  "data_path": "~/.hyperdistribute/data",
+  "channels": {
+    "<channelId>": {
+      "name": "my-channel",
+      "key": "<channelId>",
+      "role": "writer" | "reader",
+      "storage": "<dataPath>/storage_<timestamp>",
+      "localDataFolder": "<local folder>",
+      "wasRunning": true
+    }
+  }
+}
+```
+
+**Robustness (H1/H2)**
+
+- `loadConfig()` on a parse error **renames** the broken file to
+  `config.json.broken-<timestamp>` for forensics and returns defaults; the user's
+  configuration is never silently overwritten.
+- A structurally invalid but parseable config is merged with the defaults
+  (`channels` reset when invalid, `data_path` / `default_channel_id` type-checked).
+- `saveConfig()` writes `config.json.tmp-<pid>` and then renames it into place —
+  an atomic replace. A failed write never leaves a corrupted config.
+
+### 4.3 `backend/src/lib/channel.js` — the core (`ChannelService`)
+
+Extends `EventEmitter`; the single business entry point shared by the TUI and Electron.
+
+**State**: `this.instances: Map<channelId, instance>`, each holding
+
+```
+status, id, name, role, key, storage, localDataFolder,
+drive(Hyperdrive), swarm(Hyperswarm), discovery, corestore, mirror,
+driveWatcher, local(LocalDrive), startTime, writerChain / readerChain
+```
+
+**Timers and caches**
+
+| Mechanism | Parameter | Notes |
+|-----------|-----------|-------|
+| Status poll | `STATUS_INTERVAL = 5000ms` | Builds the status snapshot for all channels |
+| Dirty-flag debounce | JSON string compare | No `status` event when nothing changed |
+| Folder-size cache | `SIZE_CACHE_TTL = 15000ms` | Size is measured **asynchronously** (M5) and refreshed in the background, so polling never blocks the event loop |
+
+**Public API**
+
+| Method | Description |
+|--------|-------------|
+| `initialize()` | Rebuilds instances from the config, auto-starts channels with `wasRunning=true` |
+| `close()` | Marks running channels `wasRunning=true` → saves the config → closes watchers → stops every channel safely |
+| `createChannel(name, localDataFolder?)` | §5.1 |
+| `startChannel(id)` | Dispatches to the writer or reader path, §5.2 |
+| `stopChannel(id)` | Stops the channel and clears `wasRunning` |
+| `joinChannel(id, localDataFolder?)` | Joins as reader; **unknown IDs are registered automatically**, §5.4 |
+| `leaveChannel(id)` | Reader only; emits `leave:confirm` and lets the front end decide the cleanup |
+| `deleteChannel(id)` | Stops → deletes the storage folder → removes the config entry → drops the manifest → fixes `default_channel_id` |
+| `clearChannelData(id, type)` | `storage` deletes the storage; `local` **really deletes the contents of the local folder** (the folder itself is kept); `all` does both |
+| `setDataPath(path)` | Writes `cfg.data_path`, refreshes `this.dataPath` and persists it (M4) |
+| `listChannels()` / `channelInfo(id)` / `getChannelInfo(id)` | Queries; `getChannelInfo` also returns the local file listing and counts |
+| `getLocalPath(id)` | Local folder path, used by rename/delete |
+| `addFile(id, fileName, content)` | Writer-only; accepts text/binary payloads only (M8) |
+
+**Events**: `status` (periodic snapshot), `peer:connected`, `leave:confirm`.
+
+### 4.4 `backend/src/lib/screen.js` — TUI
+
+Blessed grid (128×128 virtual grid): channel table top-left, log panel top-right,
+command input at the bottom. The old **DHT column was removed** — it always
+showed 0 because the status snapshot never contained `dhtPort`.
+
+### 4.5 `desktop/src/electron/main/electron.js` — Electron main process
+
+- **Startup**: `ensureHomeSkeleton()` creates `$HOME\AppData\Roaming` and
+  `$HOME\AppData\Local` at module load (see §9).
+- **Window**: 1200×800, `frame:false`, `contextIsolation:true`,
+  `nodeIntegration:false`. Dev loads `http://localhost:5173`; production loads
+  `join(__dirname, '../dist/index.html')` (C3).
+- **Backend bridge**: `resolveChannelServicePath()` probes several candidates and
+  `require()`s the service in-process:
+  - dev: `<repo>/desktop/../backend/src/lib/channel.js`
+  - production: `app.asar/vendor/backend/...` → `resources/vendor/...` → `<app>/../backend/...` (C1/H9).
+- **Events**: `status` → `channel:status`, `peer:connected` → `peer:connected`.
+- **IPC handlers** (invoke): `channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath`,
+  `dialog:selectFolder`, `file:rename`, `file:delete`, `app:quit`.
+- **One-way IPC**: `renderer:log`, `minimize-window`, `maximize-window`, `close-window`.
+- **Idempotent registration**: `handle()` / `listen()` remove an existing handler
+  or listener first, so `setupIpcHandlers()` can run again (needed on macOS revive).
+- **Validation**: `validateChannelPayload` (required fields, string length ≤ 10000)
+  plus `isValidFileContent()` for `channel:addFile` (type + ≤ 10 MB).
+- **macOS lifecycle**: `window-all-closed` does **not** destroy the service on
+  darwin (channels keep running); `activate` re-creates the service if it is
+  missing (M1).
+
+### 4.6 `desktop/src/electron/preload/index.js` — preload bridge
+
+Exposes `window.electron.ipcRenderer.send / on / removeListener / invoke` for
+whitelisted channels only, plus `log.*` and `window.*` helpers. `on()` records
+the wrapper in a `listenerRegistry` so `removeListener()` removes exactly the
+listener that was registered (no more `TypeError` on unmount).
+
+### 4.7 `desktop/src/renderer` — renderer
+
+`main.ts` (Vue + Pinia + Router + local bootstrap), `App.vue` (frameless bar),
+`router/index.ts`, `lib/api.ts` (IPC constants and typed wrappers),
+`store/channel.ts` (Pinia store), `views/Channels.vue` (the single page).
+
+---
+
+## 5. Core flows
+
+### 5.1 `createChannel(name, localDataFolder?)`
+
+```
+name required
+  └─ in-memory duplicate check (reject)
+  └─ stale config entry with the same name: the entry is dropped, but the old
+     storage folder is **renamed aside** (storage_xxx.replaced-<ts>) instead of
+     being deleted — creating a same-name channel must never destroy data
+  └─ localDataFolder: unset → <dataPath>/<name>; relative → resolved inside
+     dataPath (../ rejected); absolute → taken as given
+  └─ <dataPath>/storage_<timestamp> created
+  └─ Corestore → Hyperdrive → await drive.ready()
+  └─ channelId = drive.key.toString('hex')
+  └─ corestore closed (only the key is needed here)
+  └─ config written (role = writer, first channel becomes default)
+```
+
+Creating a channel does **not** touch the network; that happens in `startChannel`.
+
+> `initialize()` pre-creates a placeholder instance for every channel in the
+> config, so the same-name branch is unreachable in normal flows — it is kept as
+> defence in depth.
+
+### 5.2 `startChannel(id)`
+
+```
+instance must exist and not be running
+  └─ transitional state → stop safely and wait 500 ms for the file lock
+  └─ dispatch by role: writer → _runWriter(id), reader → _runReader(id, folder)
+  └─ on failure: release resources only — **never delete storage or config** (C5)
+```
+
+**Lock semantics (C5)** — the storage mutex is an fd lock on `<storage>/CORESTORE`
+(hypercore-storage → device-file → fd-lock). The old code deleted
+`<storage>/db/LOCK` (not the contended object at all) and then `rmSync`-ed the
+whole storage on an error, treating "another process is using it" as "the data is
+corrupt". Now:
+
+- no lock file is ever deleted;
+- the error is matched strictly: `err.code === 'LOCKED' | 'ELOCKED'` or a message
+  containing exactly `File descriptor could not be locked`;
+- a lock conflict stops the start, reports the error and **keeps storage and config**.
+
+**Writer path `_runWriter(id)`**
+
+```
+Corestore → Hyperdrive(key) → ready
+Hyperswarm; on 'connection' → drive.replicate(conn) + emit 'peer:connected'
+swarm.join(discoveryKey, { server: true, client: true })
+await discovery.flushed() → drive.findingPeers() → await swarm.flush()
+status = running, wasRunning = true
+LocalDrive(localDataFolder) + chokidar.watch(ignoreInitial)
+  → 300 ms debounce → _syncWriter(id); one full pass at startup
+```
+
+### 5.3 Synchronization engine
+
+| Role | Mirror direction | prune | Trigger |
+|------|------------------|-------|---------|
+| writer | `MirrorDrive(local, drive)` | **true** | chokidar (300 ms debounce) + one full pass at startup |
+| reader | `MirrorDrive(drive, local)` | false | `drive.watch('/')` version changes |
+
+Three invariants:
+
+1. **A fresh MirrorDrive per sync** (C4) — `mirror-drive@1.14.2` returns the same
+   generator from `[Symbol.asyncIterator]`, which is exhausted after the first
+   pass; reusing the instance means "syncs nothing".
+2. **Per-channel serialization** (H3) — `inst.writerChain` / `inst.readerChain`
+   chain the runs so two mirrors never write the same drive concurrently.
+3. **No pruning when the local folder is gone** (H3) — the writer checks
+   `fs.existsSync(localDataFolder)` first, so an unmounted or deleted folder can
+   never empty the channel.
+
+**How deletions reach readers (H6)**: the writer prunes, so the drive drops the
+file; readers do **not** prune (that could delete unrelated files the user put in
+the folder) but keep a manifest of what was mirrored:
+
+```
+manifest: <dataPath>/manifests/<channelId>.json
+after each reader sync: _propagateRemoteDeletions(id)
+    list the drive → diff against the manifest → delete only files that were
+    mirrored before and are gone from the drive → update the manifest
+```
+
+### 5.4 `joinChannel(id, localDataFolder?)` (reader)
+
+```
+id must match /^[0-9a-f]{64}$/i, otherwise it is rejected
+  └─ known id → continue with its configuration
+  └─ unknown id → **register a reader channel keyed by the drive key**
+     (name = reader_<id8>), create a storage folder, write the config
+  └─ localDataFolder: unset → <dataPath>/reader_<id8>; relative paths are
+     boundary-checked
+  └─ Corestore → Hyperdrive(key) → ready
+  └─ Hyperswarm → swarm.join(discoveryKey, { server: false, client: true })
+  └─ LocalDrive(folder)
+  └─ drive.watch('/') → _syncReader(id) on every version change
+  └─ on failure every resource is released (C6); no half-open instance is left
+```
+
+### 5.5 Stopping
+
+`_stopChannelSafely(id)` releases everything in dependency order, each step in its
+own try/catch: chokidar watcher → discovery → swarm → mirror (only when a
+`close()` method actually exists) → drive watcher → local → drive → corestore →
+clear references, `status = stopped`, drop the size cache.
+
+`stopChannel()` writes `wasRunning = false`; `close()` (application exit) marks
+still-running channels `wasRunning = true` before stopping them, which is what
+makes the next launch restore them.
+
+### 5.6 Deleting a channel
+
+Stop → delete `<dataPath>/storage_<timestamp>` → remove the instance and the
+config entry → delete the channel's manifest → fix `default_channel_id` → save.
+
+The local folder (`localDataFolder`) is **not** deleted unless the user asks.
+
+### 5.7 State machine
+
+```
+        createChannel                startChannel / joinChannel
+idle ────────────────────► stopped ────────────────────────────► starting
+                            ▲                                        │
+                            │                              success ──┴──────► running
+                            │                                        │
+                            └──────────── stopChannel / error ────────┘
+```
+
+Any error during `starting` falls back to `stopped`. A lock conflict also falls
+back to `stopped` **without** deleting the channel's storage or configuration.
+
+### 5.8 IPC chain (desktop)
+
+```
+renderer (Vue) → store/channel.ts → api.ts → window.electron.ipcRenderer.invoke
+  → preload (whitelist) → ipcMain.handle → validation → channelService.<method>
+  → main process pushes 'channel:status' → preload → store.listenStatus() → table
+```
+
+CRUD and status handlers return the fresh snapshot, so the UI never has to poll.
+Exceptions: `channel:clear` (no return value), `channel:addFile`, `file:rename`
+and `file:delete` (booleans).
+
+---
+
+## 6. Data layout
+
+```
+~/.hyperdistribute/
+├── config.json
+└── data/
+    ├── storage_<timestamp>/     # per-channel Corestore/Hyperdrive database
+    │   └── db/                  # internal database layout (illustrative)
+    ├── manifests/
+    │   └── <channelId>.json     # reader-side "mirrored files" manifest (H6)
+    ├── <channelName>/           # writer's default local folder
+    └── reader_<id8>/            # reader's default local folder
+```
+
+---
+
+## 7. Security measures
+
+| Location | Measure |
+|----------|---------|
+| `channel.js: createChannel/joinChannel` | Relative paths must resolve inside `dataPath` (`isPathInside`, separator-aware) |
+| `channel.js: addFile` | File name is stripped of leading slashes and `..`; the sanitized name must equal the original, and the final path is re-checked against the target folder |
+| `channel.js: addFile` (M8) | Payload must be text / Buffer / ArrayBuffer / TypedArray; anything else is rejected instead of being written as the literal `"{}"` |
+| `electron.js: validateChannelPayload` | Required fields + string length ≤ 10000 |
+| `electron.js: isValidFileContent` | `channel:addFile` payload type and size (≤ 10 MB) |
+| `electron.js: file:rename / file:delete` | `resolve()` then `isPathInside()` — separator-aware, so a sibling folder with a common prefix cannot be reached |
+| `electron.js: file:rename` (M7) | A bare file name keeps the file in its current subfolder instead of moving it to the channel root |
+| `preload/index.js` | IPC channel whitelist |
+| `electron.js` | `contextIsolation: true`, `nodeIntegration: false` |
+
+The dead helper `sanitizePath()` was removed — it had no callers; `isPathInside()`
+does the real boundary checking.
+
+---
+
+## 8. Known limitations
+
+1. `log4js` is declared but unused.
+2. `peer:connected` is not consumed by the renderer, so peer arrivals have no UI feedback.
+3. `config:get` / `config:set` are whitelisted but have no main-process handler.
+4. The GUI's Join dialog requires a local folder while the backend would generate a default `reader_*` folder.
+5. The macOS build is configured (DMG) but unverified.
+6. The NSIS installer is configured but unverified — only the unpacked Windows directory was tested.
+7. The installer is unsigned (Windows reports an "unknown publisher").
+8. Creating a channel with an existing name replaces the config entry (the old storage is kept aside, §5.1); that branch is currently unreachable and is pure defence in depth.
+9. The **macOS-specific path is not verified on hardware**: the darwin "keep the service alive on close / rebuild handlers on revive" behaviour (M1) was changed and reviewed at the code level only.
+
+---
+
+## 9. Environment constraint: `HOME` must look like a home directory
+
+Chromium resolves Electron's roaming app-data directory from the user's home
+directory (`app.getPath('appData')` → `$HOME\AppData\Roaming` on Windows). If
+`HOME`/`USERPROFILE` points at an **empty** directory, Chromium hits a CHECK
+failure (`0x80000003`) while initialising its profile and the process dies
+*before* `app.whenReady()` — the app looks like it never started.
+
+Measured with a minimal Electron application (independent of this project):
+
+| Scenario | Result |
+|----------|--------|
+| real home | starts normally |
+| HOME → empty directory | crashes immediately (`0x80000003`) |
+| HOME → empty directory, `AppData\Roaming` pre-created | **starts normally** |
+| HOME → empty directory, only `AppData\Local` created | still crashes |
+
+**What this project does**: `desktop/src/electron/main/electron.js` calls
+`ensureHomeSkeleton()` at module load, creating `AppData\Roaming` and
+`AppData\Local` for both `HOME` and `USERPROFILE` (**absolute paths only** — a
+POSIX-style `HOME` is skipped so it cannot be resolved against the current
+drive). The function runs before Chromium initialises its profile, so the app
+starts in any environment (verified 5/5 with the packaged build, including the
+HOME-only and USERPROFILE-only permutations).
+
+The backend CLI has no such requirement — `os.homedir()` is only used to locate
+`~/.hyperdistribute`.
+
+---
+
+## 10. Building and running
+
+### 10.1 Backend (TUI)
+
+```bash
+cd hyperdistribute/backend
+npm start                      # TUI (same as node src/main.cjs --screen)
+node src/main.cjs --create-channel <name>
+node src/main.cjs --start-channel <channelId>    # stays in the foreground
+node src/main.cjs --join-channel <channelId>      # stays in the foreground
+node src/main.cjs --leave-channel <channelId>
+node src/main.cjs --delete-channel <channelId>
+node src/main.cjs --set-data-path <path>
+```
+
+TUI commands: `create`, `join`, `start`, `stop`, `leave`, `delete`, `info`,
+`list`, `set-data-path`, `exit`.
+
+CLI semantics: `--create/--delete/--leave/--set-data-path` are one-shot commands
+that close the service and exit; `--start/--join` stay in the foreground and shut
+down gracefully on SIGINT/SIGTERM — the channel is stopped, `wasRunning` is
+recorded and the storage lock is released.
+
+### 10.2 Desktop
+
+```bash
+cd hyperdistribute/desktop
+npm run prepare:backend         # vendor backend/shared sources → vendor/
+npm run generate:icons          # build/icon.png|.ico|.icns
+npm run dev                     # Vite dev server (:5173) + Electron
+npm run build:electron          # renderer + main process → dist/, dist-electron/
+npm run build                   # full electron-builder package → dist_release/
+```
+
+`vite build` must run with `desktop/` as its root (the `index.html` entry lives
+there); running it from the repository root fails with
+`Could not resolve entry module "index.html"`.
+
+Verified packaging command on Windows:
+
+```bash
+node node_modules/electron-builder/cli.js --projectDir <desktop> --dir --win
+# → desktop/dist_release/win-unpacked/HyperDistribute.exe
+```
+
+Packaging gotchas (keep them in mind when changing the config):
+
+- `build.files` must be a **project-level string array**; platform differences are
+  expressed with macros. Putting `win.files` / `mac.files` there makes
+  electron-builder treat them as standalone matchers and ship the whole app
+  directory inside the asar.
+- `prepare-backend.js` stages the repository `package-lock.json` as
+  `desktop/package-lock.json`; without it electron-builder's `node-dep-tree`
+  returns an empty list and no dependency ends up in the package.
+- `electronVersion` must be set explicitly (in a monorepo the version cannot be
+  detected: `Cannot compute electron version`).
+- Prebuilds for other platforms are pruned with
+  `"!**/prebuilds/!(${platform}-${arch})/**"`.
+- `vendor/` holds backend/shared **sources** only (≈43 KB); runtime dependencies
+  are collected by electron-builder into `app.asar/node_modules`.
+
+---
+
+## 11. End-to-end example
+
+```
+WRITER MACHINE                              READER MACHINE
+──────────────────────────────────────      ─────────────────────────────────
+create my-files                             paste the 64-hex channel ID
+  └─ generate the drive key                 into "Join Channel" in the GUI
+start <id>                                    └─ the backend registers it as
+  └─ swarm.join(server + client)                a reader automatically
+  └─ chokidar watches the folder             └─ swarm.join(client only)
+  └─ announces itself on the DHT/relay       └─ MirrorDrive(drive→local)
+add files                                      └─ files land in the folder
+  └─ chokidar → 300 ms debounce               └─ drive.watch('/') stays open
+  └─ MirrorDrive(local→drive, prune)         pull new files
+delete a file                              delete a file
+  └─ writer prunes it from the drive        └─ manifest diff removes the
+                                               local copy of that file only
+```
+
+Both machines must be able to discover each other over DHT/relay.
+
+---
+
+## 12. Fix log (2026-12-26)
+
+| Level | ID | One-liner |
+|-------|----|-----------|
+| Critical | C1 | Packaged backend unreachable → vendor backend/shared sources + multi-candidate path resolution |
+| Critical | C2 | Missing icons broke packaging → self-written PNG/ICO/ICNS encoders |
+| Critical | C3 | Production `loadFile` path escaped the asar → `join(__dirname,'../dist/index.html')` |
+| Critical | C4 | Reader reused an exhausted MirrorDrive iterator → fresh instance per sync |
+| Critical | C5 | A locked storage was treated as corruption and deleted → report only, keep the data |
+| Critical | C6 | `joinChannel` leaked corestore/swarm on failure → full release |
+| High | H1 | A corrupted config was lost forever → renamed to `.broken-<ts>` |
+| High | H2 | Non-atomic config writes → tmp + rename |
+| High | H3 | Concurrent writer syncs and pruning when the folder is missing → serialization + existence guard |
+| High | H4 | Reader channels could not be started → `startChannel` supports readers |
+| High | H5 | Unknown channels could not be joined → registered by drive key |
+| High | H6 | Deletions did not reach readers → writer prune + reader manifest diff |
+| High | H7 | `clearChannelData('local')` kept the data and exit did not stop first → really deletes, stop before clearing |
+| High | H8 | Bootstrap came from a CDN → bundled locally |
+| High | H9 | Packaging chain broken (version detection, lockfile, dependency pruning) → fixed and verified |
+| Medium | M1 | Reviving on macOS produced an "empty service" → keep the service alive on darwin, idempotent handler registration (**code-level only, not verified on macOS hardware**) |
+| Medium | M2 | Wrong lock file deleted, error matching too broad → folded into C5 |
+| Medium | M3 | CLI never exited, TUI exit skipped cleanup → one-shot commands exit, graceful SIGINT shutdown |
+| Medium | M4 | `set-data-path` only printed → now persisted |
+| Medium | M5 | The status poll scanned whole folders synchronously → asynchronous measurement |
+| Medium | M6 | The info modal mixed up counts and showed a local scan as channel content → local files and drive entries are now separate |
+| Medium | M7 | Renaming moved files out of their subfolder → the folder is preserved |
+| Medium | M8 | `addFile` wrote payloads as `"{}"` → type validation and correct encoding |
+| Low | — | Removed dead code (`sanitizePath`, unused `writerMirror`), fixed the size-cache owner, dropped the always-zero DHT column, exposed `removeListener` |
+| Extra | — | `createChannel` no longer `rmSync`s the old storage when a name is reused (it is renamed aside) |
+| Extra | — | Chromium aborted when `HOME` pointed at an empty directory → `ensureHomeSkeleton()` creates the directory skeleton |
+
+---
+
+## 13. In one sentence
+
+HyperDistribute = **versioned P2P file channels from Hyperdrive** + **folder mirroring from MirrorDrive** + **peer discovery from Hyperswarm**; `ChannelService` is the single engine shared by the TUI and Electron, and the upper layers only do "config persistence + IPC bridge + UI".

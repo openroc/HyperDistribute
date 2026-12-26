@@ -1,0 +1,350 @@
+# HyperDistribute
+
+**Peer-to-peer file distribution over Hypercore.**
+
+HyperDistribute turns any folder into a versioned, shareable **channel**. One machine
+publishes (the *writer*), other machines subscribe (the *readers*), and files
+propagate automatically over a NAT-traversing peer-to-peer network — no central
+server, no cloud account, no manual uploads.
+
+The same core engine powers two front ends: a **terminal UI** for scripting and
+headless machines, and an **Electron desktop GUI** for day-to-day use.
+
+---
+
+## Screenshot
+
+![HyperDistribute desktop app — channel table with live status](screenshots/Screenshot-hyper-distribute.jpg)
+
+*The desktop app: every channel with its role, live status, mirrored size, drive
+version and peer count, plus per-channel actions.*
+
+---
+
+## Features
+
+- **P2P channels** — each channel is a Hyperdrive with its own encryption key.
+  The channel ID *is* the key, so sharing a channel is as simple as sharing a string.
+- **Two roles** — `writer` pushes a local folder into the channel; `reader` mirrors
+  the channel down into a local folder.
+- **Automatic sync per role** — writers watch their folder with `chokidar` and push
+  changes; readers watch the drive version and pull updates, including deletions.
+- **Versioned storage** — every change is an immutable Hypercore append, so history
+  is preserved and readers can catch up incrementally.
+- **Folder mirroring, not single files** — whole directory trees, including
+  subdirectories, are replicated.
+- **Join any channel by ID** — a reader only needs the 64-character hex key; the
+  backend registers unknown keys as reader channels automatically.
+- **Resumable sessions** — channels that were running when the app closed are
+  automatically restarted on the next launch, writers *and* readers.
+- **Two interfaces, one engine** — `ChannelService` is shared verbatim by the TUI
+  and the Electron app.
+- **Live status** — role, state, size, drive version, peer count and uptime refresh
+  every 5 seconds and are pushed to the UI. Folder sizes are measured in the
+  background, so a large folder never blocks the UI.
+- **Offline-friendly UI** — Bootstrap is bundled locally, no CDN involved.
+- **No accounts, no central infrastructure** — peers find each other over
+  Hyperswarm (DHT + relay).
+
+---
+
+## How it works
+
+```
+        WRITER MACHINE                              READER MACHINES
+ ┌───────────────────────────┐            ┌───────────────────────────┐
+ │  local folder             │            │                           │
+ │      │  chokidar (300ms)  │            │                           │
+ │      ▼                    │            │                           │
+ │  LocalDrive ──────────────┼── drive ───┼─▶ MirrorDrive             │
+ │      │                    │   version  │      │                    │
+ │      ▼                    │            │      ▼                    │
+ │  MirrorDrive ─────────────┤            │  local folder             │
+ │      │                    │            │                           │
+ │      ▼                    │            │  drive.watch('/')         │
+ │  Hyperdrive ──────────────┴── Hyperswarm/DHT ──────────────────────┘
+ │  (Corestore storage)          (peer discovery)
+ └───────────────────────────┘            └───────────────────────────┘
+```
+
+- The **writer** opens the drive as both server and client, and continuously
+  mirrors its watched folder *into* the drive. Deletions are pruned from the
+  drive, so they reach the readers as well.
+- The **reader** opens the same drive key as a client only, mirrors the drive *out*
+  into a local folder, and keeps a `drive.watch('/')` handle open so that incoming
+  updates are pulled in as they arrive. A per-channel manifest records which files
+  were mirrored, so a file deleted in the drive is deleted locally too — and only
+  that file, never unrelated content the user dropped into the folder.
+- Peers locate each other through the Hyperswarm DHT (and relays when a direct
+  connection is not possible).
+
+---
+
+## Quick start
+
+### Prerequisites
+
+- Node.js 20 or newer
+- npm 10+
+- For the desktop app: a desktop environment (Windows / macOS / Linux)
+
+### Install
+
+The repository is an npm workspace. Install everything from the repository root:
+
+```bash
+cd hyperdistribute
+npm install
+```
+
+> npm 11 does not run install scripts by default. If the Electron binary or the
+> esbuild/vue-demi postinstall steps are missing, run them manually:
+> `node node_modules/electron/install.js`, `node node_modules/esbuild/install.js`,
+> `node node_modules/vue-demi/scripts/postinstall.js`.
+
+### Run the terminal UI
+
+```bash
+cd hyperdistribute/backend
+npm start
+```
+
+This launches the blessed-based TUI:
+
+- **left** — channel table (name, role, status, size, version, peers, uptime)
+- **right** — live log panel
+- **bottom** — command input (`Enter` to run, `q` or `Ctrl-C` to quit)
+
+TUI commands:
+
+| Command | Description |
+|---------|-------------|
+| `create <name> [folder]` | Create a channel and become its writer |
+| `join <id> [folder]` | Join an existing channel as reader |
+| `start <id>` | Start a channel (join the swarm, begin syncing) |
+| `stop <id>` | Stop a channel and release all resources |
+| `leave <id>` | Leave a channel (reader only; asks what to clean up) |
+| `delete <id>` | Delete a channel and its stored data |
+| `info <id>` | Show detailed information about a channel |
+| `list` | List all known channels |
+| `set-data-path <path>` | Change the data directory (persisted) |
+| `exit` | Quit cleanly (running channels are restored on next launch) |
+
+### Run the desktop app
+
+```bash
+cd hyperdistribute/desktop
+npm run dev
+```
+
+Vite serves the renderer on `http://localhost:5173` and launches Electron with
+DevTools open. The GUI is a table view over the same engine: channel list with
+live status, Create / Join / Start / Stop / Leave / Delete buttons, a channel-info
+modal with the file listing, plus in-place file rename and delete.
+
+### Share a channel with someone
+
+1. On the writer machine: `create my-files`, then `start <id>`.
+2. Copy the **channel ID** — the 64-character hex string shown by `info <id>` (or
+   in the channel info modal).
+3. On the reader machine: use **Join Channel** in the GUI (or `join <id> [folder]`
+   in the TUI/CLI). The channel is registered locally as a reader automatically —
+   no manual editing of `config.json` required.
+
+---
+
+## Command-line interface
+
+The backend is also usable without the TUI:
+
+```bash
+cd hyperdistribute/backend
+node src/main.cjs --create-channel <name>
+node src/main.cjs --start-channel  <channelId>   # stays in the foreground
+node src/main.cjs --join-channel   <channelId>   # stays in the foreground
+node src/main.cjs --leave-channel  <channelId>
+node src/main.cjs --delete-channel <channelId>
+node src/main.cjs --set-data-path  <path>
+node src/main.cjs --screen                # same as npm start
+```
+
+`--create/--delete/--leave/--set-data-path` are one-shot commands: they close the
+service and exit. `--start/--join` keep running in the foreground and shut down
+gracefully on `Ctrl-C` — the channel is stopped, `wasRunning` is recorded and the
+storage lock is released.
+
+---
+
+## Configuration and data layout
+
+All state lives under `~/.hyperdistribute/`:
+
+```
+~/.hyperdistribute/
+├── config.json                  # channel registry, default channel, data path
+└── data/
+    ├── storage_<timestamp>/      # per-channel Corestore / Hyperdrive database
+    ├── manifests/<channelId>.json # reader-side "mirrored files" manifest
+    ├── <channelName>/            # writer's local folder (default)
+    └── reader_<id8>/             # reader's local folder (default)
+```
+
+`config.json` holds one entry per channel:
+
+```jsonc
+{
+  "default_channel_id": "<64-hex-id>",
+  "data_path": "~/.hyperdistribute/data",
+  "channels": {
+    "<channelId>": {
+      "name": "my-files",
+      "key": "<channelId>",            // the Hyperdrive key, hex encoded
+      "role": "writer",                // or "reader"
+      "storage": "<dataPath>/storage_1700000000000",
+      "localDataFolder": "<local folder>",
+      "wasRunning": true               // restored automatically on next launch
+    }
+  }
+}
+```
+
+- The channel ID is the hex-encoded Hyperdrive public key — it is the only
+  credential a reader needs.
+- `data_path` accepts a `~` prefix and can be pointed anywhere; relative
+  `localDataFolder` values are always resolved inside it.
+- If `config.json` is ever corrupted, the file is renamed to
+  `config.json.broken-<timestamp>` instead of being silently overwritten, and
+  configuration writes are atomic (temp file + rename).
+
+---
+
+## Project structure
+
+```
+docs/                       # architecture documentation
+screenshots/                # images used by this README
+hyperdistribute/            # application code (npm workspaces root)
+├── backend/                  # Node.js core + terminal UI
+│   └── src/
+│       ├── main.cjs          # CLI entry point (commander) and TUI bootstrap
+│       └── lib/
+│           ├── channel.js    # ChannelService — all business logic
+│           ├── config.js     # ~/.hyperdistribute/config.json access
+│           └── screen.js     # blessed TUI
+├── desktop/                  # Electron + Vue 3 GUI
+│   ├── scripts/
+│   │   ├── prepare-backend.js # vendors backend/shared sources into vendor/
+│   │   └── generate-icons.js  # writes build/icon.png|.ico|.icns
+│   ├── vendor/                 # generated at build time (backend + shared sources)
+│   └── src/
+│       ├── electron/
+│       │   ├── main/electron.js   # window + IPC handlers
+│       │   └── preload/index.js    # contextBridge whitelist
+│       └── renderer/
+│           ├── store/channel.ts    # Pinia store
+│           ├── lib/api.ts          # IPC constants and typed wrappers
+│           └── views/Channels.vue  # the single page
+└── shared/
+    └── index.js              # shared IPC names, roles, states, default paths
+```
+
+`shared/` has no `package.json`, so npm silently skips it as a workspace; it is
+imported by relative path instead, and the `vendor/` layout preserves the same
+directory depth so that path keeps working inside the packaged app.
+
+---
+
+## Building a distributable
+
+```bash
+cd hyperdistribute/desktop
+npm run prepare:backend   # vendor backend/shared sources → vendor/
+npm run generate:icons    # build/icon.png, icon.ico, icon.icns
+npm run build:electron    # renderer + main process only → dist/, dist-electron/
+npm run build             # full package via electron-builder → dist_release/
+```
+
+`vite build` must run with `desktop/` as its root — the `index.html` entry lives
+there. Running it from the repository root fails with
+`Could not resolve entry module "index.html"`.
+
+The verified packaging command on Windows is:
+
+```bash
+node node_modules/electron-builder/cli.js --projectDir <desktop> --dir --win
+# → desktop/dist_release/win-unpacked/HyperDistribute.exe
+```
+
+Packaging targets are configured in `desktop/package.json`: Windows NSIS
+(installer with a selectable directory) and macOS DMG. Only the Windows
+*unpacked* directory has been verified end to end; the NSIS installer, the macOS
+build and code signing are not verified yet.
+
+---
+
+## Environment notes
+
+- **`HOME` / `USERPROFILE` must exist and be writable.** Chromium derives
+  Electron's roaming app-data directory from the user's home directory. If it
+  points at a brand-new empty directory, Chromium aborts while initialising its
+  profile (`0x80000003`) before any window appears. The desktop app creates the
+  required `AppData\Roaming` and `AppData\Local` skeleton itself (for absolute
+  `HOME` and `USERPROFILE` paths), so it starts in any environment.
+- The **backend CLI** has no such requirement; it only uses `os.homedir()` to
+  locate `~/.hyperdistribute`.
+
+---
+
+## Security notes
+
+- The renderer runs with `contextIsolation: true` and `nodeIntegration: false`;
+  all privileged work happens in the Electron main process.
+- The preload script exposes only an explicit whitelist of IPC channels.
+- All IPC payloads are validated (required fields, maximum string length) in the
+  main process before reaching the backend; file payloads must be text or binary
+  and are size-capped.
+- Relative paths supplied by users are resolved and checked against the configured
+  data directory, and file names written into a channel are sanitised and
+  re-checked against the target directory. The desktop app's rename/delete
+  handlers use the same separator-aware boundary check as the backend, so a
+  sibling directory with a common name prefix cannot be reached.
+- A storage that is locked by another process is **never** deleted: the error is
+  reported and the channel's data and configuration are kept.
+- Channel content is stored in Hypercore and encrypted with the channel key.
+  Readers are given the channel's public key only — the write key lives in the
+  writer's own Corestore storage — so a reader cannot author content even at the
+  storage layer, and the application additionally refuses `addFile` for the
+  `reader` role.
+
+---
+
+## Known limitations
+
+The current implementation has a few rough edges, documented in detail in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) § 8:
+
+- The `log4js` dependency is declared but unused; logging goes through
+  `console.log` and the TUI log panel.
+- `peer:connected` is not consumed by the renderer, so peer arrivals have no UI
+  feedback.
+- `config:get` / `config:set` are whitelisted in the preload bridge but have no
+  main-process handler.
+- The GUI's Join dialog requires a local folder, while the backend would happily
+  generate a default `reader_*` folder.
+- Only the Windows unpacked build is verified. The NSIS installer and the macOS
+  DMG are configured but unverified, and the installer is unsigned (Windows will
+  report an "unknown publisher").
+
+---
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — full module-by-module analysis,
+  end-to-end flow diagrams, IPC contract, data layout, packaging chain, and the
+  complete list of known issues.
+
+---
+
+## License
+
+MIT

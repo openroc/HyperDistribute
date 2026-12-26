@@ -1,3 +1,9 @@
 __pycache__
 *.pyc
 .vs
+.claude/
+.vscode/
+
+# Stray npm artifact at the repository root (the real workspace root is
+# hyperdistribute/, which keeps its own package-lock.json)
+/package-lock.json

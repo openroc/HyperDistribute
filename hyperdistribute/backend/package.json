@@ -1,0 +1,29 @@
+{
+  "name": "hyperdistribute-backend",
+  "version": "1.0.0",
+  "main": "src/main.cjs",
+  "author": "xtrader",
+  "description": "HyperDistribute P2P Channel Backend (TUI)",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/main.cjs --screen",
+    "create-channel": "node src/main.cjs --create-channel",
+    "start-channel": "node src/main.cjs --start-channel",
+    "join-channel": "node src/main.cjs --join-channel",
+    "leave-channel": "node src/main.cjs --leave-channel",
+    "delete-channel": "node src/main.cjs --delete-channel"
+  },
+  "dependencies": {
+    "blessed": "^0.1.81",
+    "blessed-contrib": "^4.11.0",
+    "chokidar": "^4.0.3",
+    "commander": "^14.0.0",
+    "corestore": "^7.4.5",
+    "hypercore": "^11.10.0",
+    "hyperdrive": "^13.0.1",
+    "hyperswarm": "^4.11.7",
+    "localdrive": "^2.2.0",
+    "log4js": "^6.9.1",
+    "mirror-drive": "^1.5.1"
+  }
+}

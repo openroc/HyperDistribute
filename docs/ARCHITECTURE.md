@@ -1,0 +1,590 @@
+# HyperDistribute 架构说明
+
+> 最后更新：2026-12-26
+> 代码位置：`H:\code\hyperdistribute\hyperdistribute`（仓库根目录 `H:\code\hyperdistribute`）
+> 分析依据：全部 **14 个源文件**（backend 4 / desktop 9 / shared 1）
+> 文档状态：**已按 2026-12-26 的修复结果校准**（Critical C1–C6、High H1–H9、Medium M1–M8、Low 全部处理完毕，见 §12）
+
+---
+
+## 1. 项目定位
+
+HyperDistribute 是一个基于 **Hypercore / Hyperdrive / Hyperswarm** 的 **P2P 分布式文件同步系统**，提供两种前端形态、共享同一套后端核心：
+
+- **TUI（终端界面）**：`backend`，基于 blessed / blessed-contrib，可在终端中管理频道。
+- **桌面 GUI（Electron）**：`desktop`，基于 Vue 3 + Pinia + Bootstrap，图形化管理频道。
+
+核心模型是 **Channel（频道）**：
+
+| 角色 | 含义 | 权限 |
+|------|------|------|
+| `writer` | 写入者 / 拥有者。创建频道时生成 Hyperdrive 密钥，拥有该密钥即可写。 | 可写文件；本地目录 → 频道单向同步 |
+| `reader` | 读取者 / 加入者。用频道 ID（Hex 密钥）加入，只读。 | 不可写；频道 → 本地目录单向镜像 |
+
+数据同步依托 Hyperdrive（可版本化的文件系统）与 MirrorDrive（本地目录 ↔ drive diff 引擎）。
+
+---
+
+## 2. 技术栈
+
+| 层 | 技术 |
+|----|------|
+| P2P 存储 | `hypercore` 11.x、`hyperdrive` 13.x、`corestore` 7.x、`hyperbee`（经 hyperdrive） |
+| 组网发现 | `hyperswarm` 4.x（基于 DHT + relay 的 NAT 穿透发现） |
+| 目录镜像 | `mirror-drive` 1.x、`localdrive` 2.x |
+| 文件监听 | `chokidar` 4.x |
+| 日志 | `console.log` + TUI 日志面板（`log4js` 仍列在依赖里但**未被使用**，见 §9） |
+| 后端 CLI | `commander` 14.x |
+| TUI | `blessed` 0.1.x、`blessed-contrib` 4.x |
+| 桌面端 | `electron` 35.7.5、`vue` 3.5、`pinia` 2.x、`vue-router` 4.x |
+| 构建 | `vite` 5、`vite-plugin-electron`、`vite-plugin-electron-renderer`、`electron-builder` 24.13.3 |
+| UI 样式 | `bootstrap` 5.3.6 + `bootstrap-icons`（**已本地化打包**，不再走 CDN） |
+
+> Bootstrap 现在由 `desktop/src/renderer/main.ts` 本地 `import`，字体文件随 Vite 产物进入 `dist/assets/`。断网、内网环境可正常显示样式与 Modal/Toast。
+
+---
+
+## 3. 目录结构
+
+```
+H:\code\hyperdistribute
+├── docs/                         ← 本文档所在目录
+├── README.md                     ← 英文项目说明
+└── hyperdistribute/              ← 应用代码（npm workspaces 根）
+    ├── package.json              ← workspaces: backend / desktop / shared
+    ├── package-lock.json         ← 锁文件（打包时需暂存到 desktop/，见 §10）
+    ├── backend/                  ← Node.js 后端核心 + TUI
+    │   ├── package.json
+    │   └── src/
+    │       ├── main.cjs          ← CLI 入口（commander）+ TUI 启动
+    │       └── lib/
+    │           ├── channel.js     ← ChannelService：全部业务逻辑（核心）
+    │           ├── config.js      ← ~/.hyperdistribute/config.json 读写
+    │           └── screen.js      ← blessed TUI 界面
+    ├── desktop/                  ← Electron + Vue 桌面端
+    │   ├── index.html            ← 渲染进程 HTML（本地引入 bootstrap）
+    │   ├── vite.config.ts        ← Vite + electron 插件配置
+    │   ├── scripts/
+    │   │   ├── prepare-backend.js ← 把 backend/shared 源码 vendor 进包
+    │   │   └── generate-icons.js  ← 生成 build/icon.png|.ico|.icns
+    │   ├── src/
+    │   │   ├── electron/
+    │   │   │   ├── main/
+    │   │   │   │   ├── index.ts  ← 主进程入口（仅 import './electron.js'）
+    │   │   │   │   └── electron.js← 窗口创建 + IPC handler 注册
+    │   │   │   └── preload/
+    │   │   │       └── index.js  ← contextBridge 白名单暴露 window.electron
+    │   │   └── renderer/
+    │   │       ├── main.ts       ← Vue 应用装配（Pinia + Router + 本地 bootstrap）
+    │   │       ├── App.vue       ← 顶栏（无边框窗口拖拽区 + 窗口按钮）
+    │   │       ├── router/index.ts
+    │   │       ├── lib/api.ts    ← IPC 常量 + 类型声明 + invoke 封装
+    │   │       ├── store/channel.ts ← Pinia store：频道状态与操作
+    │   │       └── views/Channels.vue ← 唯一页面：频道表格 + 3 个 Modal
+    │   ├── vendor/               ← **构建期生成**：backend/src + shared 源码（≈43 KB）
+    │   └── build/                ← **构建期生成**：icon.png / icon.ico / icon.icns
+    └── shared/
+        └── index.js              ← IPC 频道名、角色/状态枚举、默认路径常量
+```
+
+> ⚠️ `shared/` **没有 `package.json`**，因此 npm workspaces 会静默跳过它（不是报错）。代码通过相对路径 `require('../../../shared/index.js')` 引用它，因此功能不受影响；vendor 布局刻意保持了同样的层级深度，使该相对路径在打包后依然成立。
+
+---
+
+## 4. 模块职责
+
+### 4.1 `shared/index.js` — 共享常量
+
+- `IPC_CHANNELS`：IPC 频道名白名单（Channel CRUD、Peer 事件、配置、系统）。
+- `CHANNEL_ROLE`：`writer` / `reader`。
+- `CHANNEL_STATUS`：`stopped` / `starting` / `running` / `stopping`。
+- `DEFAULT_CONFIG_PATH` / `DEFAULT_DATA_PATH`。
+
+> 注意：同一份 IPC 名单在 `desktop/src/electron/preload/index.js`、`desktop/src/renderer/lib/api.ts`、`shared/index.js` 三处**重复定义**（渲染进程是浏览器上下文，无法直接 import CJS）。修改频道名需三处同步。
+
+### 4.2 `backend/src/lib/config.js` — 配置与路径
+
+| 项 | 值 |
+|----|-----|
+| 配置文件 | `~/.hyperdistribute/config.json` |
+| 默认数据根目录 | `~/.hyperdistribute/data`（可在配置中 `data_path` 覆盖，支持 `~` 展开） |
+
+配置结构：
+
+```jsonc
+{
+  "default_channel_id": "<64位hex>",     // 第一个创建的频道自动成为默认
+  "data_path": "~/.hyperdistribute/data",
+  "channels": {
+    "<channelId>": {
+      "name": "my-channel",
+      "key": "<channelId>",              // = Hyperdrive key 的 hex
+      "role": "writer" | "reader",
+      "storage": "<dataPath>/storage_<timestamp>",  // corestore 数据库目录
+      "localDataFolder": "<本地目录>",     // 镜像落地目录
+      "wasRunning": true                // 上次退出时是否在运行 → 下次自动启动
+    }
+  }
+}
+```
+
+**健壮性**（H1/H2）：
+
+- `loadConfig()` 解析失败 → 把损坏文件**改名**为 `config.json.broken-<timestamp>` 保留取证，然后返回默认配置；绝不静默覆盖用户配置。
+- JSON 合法但结构异常 → 与默认配置合并（`channels` 非法则置空，`data_path` / `default_channel_id` 做类型校验）。
+- `saveConfig()` → 先写 `config.json.tmp-<pid>`，成功后 `rename` 原子替换；失败则清理 tmp，**不会出现写坏的配置文件**。
+
+### 4.3 `backend/src/lib/channel.js` — 核心业务（`ChannelService`）
+
+继承 `EventEmitter`，是整个系统的唯一业务入口，同时被 TUI 与 Electron 复用。
+
+**内部状态** `this.instances: Map<channelId, instance>`，每个 instance 持有：
+
+```
+status, id, name, role, key, storage, localDataFolder,
+drive(Hyperdrive), swarm(Hyperswarm), discovery,
+corestore, mirror, driveWatcher, local(LocalDrive),
+startTime, writerChain / readerChain（同步串行链）
+```
+
+**定时与缓存**：
+
+| 机制 | 参数 | 说明 |
+|------|------|------|
+| 状态轮询 | `STATUS_INTERVAL = 5000ms` | 收集所有频道状态快照 |
+| 脏标记去抖 | JSON 字符串比对 | 快照无变化则**不** emit `status` |
+| 目录大小缓存 | `SIZE_CACHE_TTL = 15000ms` | 目录大小**异步**测量（M5），过期后在后台重算，不阻塞事件循环 |
+
+**公开方法**：
+
+| 方法 | 说明 |
+|------|------|
+| `initialize()` | 读配置重建 instance；对 `wasRunning=true` 的频道并发自动启动 |
+| `close()` | 标记运行中频道 `wasRunning=true` → 保存配置 → 关闭全部 watcher → 安全停机所有频道 |
+| `createChannel(name, localDataFolder?)` | 见 §5.1 |
+| `startChannel(id)` | 按角色分派到 writer / reader 路径，见 §5.2 |
+| `stopChannel(id)` | 停机 + `wasRunning=false` |
+| `joinChannel(id, localDataFolder?)` | 以 reader 身份加入，**未知 id 也会按 drive key 注册**，见 §5.3 |
+| `leaveChannel(id)` | 仅 reader 可用；**仅发出 `leave:confirm` 事件**，由前端决定清理策略 |
+| `deleteChannel(id)` | 停机 + 删除 storage 目录 + 移除配置 + 清除 manifest + 修正 `default_channel_id` |
+| `clearChannelData(id, type)` | `storage` 删存储；`local` **真删本地目录内容（保留目录本身）**；`all` 两者都删 |
+| `setDataPath(path)` | 写入 `cfg.data_path`、刷新 `this.dataPath` 并落盘（M4） |
+| `listChannels()` / `channelInfo(id)` / `getChannelInfo(id)` | 查询接口；`getChannelInfo` 额外返回本地文件清单与计数 |
+| `getLocalPath(id)` | 返回本地目录，供文件重命名/删除 |
+| `addFile(id, fileName, content)` | writer 写入文件并立即触发同步；仅接受文本 / 二进制负载（M8） |
+
+**事件**：`status`（周期状态快照）、`peer:connected`（新 peer 上线）、`leave:confirm`（请求前端确认离开策略）。
+
+### 4.4 `backend/src/lib/screen.js` — TUI
+
+`blessed` 网格布局（128×128 虚拟网格）：
+
+- 左上 64×96：`contrib.table` 频道表格（Name/Role/Status/Size/Ver/Peers/Time）。
+  > 原来的 "DHT" 列恒为 0（快照里从来没有 `dhtPort` 字段），已删除。
+- 右上 63×128：`contrib.log` 日志面板。
+- 底部：`blessed.textbox` 命令输入框（回车执行，`q` 或 `Ctrl-C` 退出）。
+- `question()`：居中 `blessed.question` 确认框，用于离开频道时选择清理范围。
+
+### 4.5 `desktop/src/electron/main/electron.js` — Electron 主进程
+
+- **启动前置**：`ensureHomeSkeleton()` 在模块加载时创建 `$HOME\AppData\Roaming` 与 `$HOME\AppData\Local`（见 §11）。
+- **窗口**：1200×800，`frame:false`（自绘标题栏），`contextIsolation:true`、`nodeIntegration:false`。
+  - 开发模式加载 `http://localhost:5173` 并自动打开 DevTools；
+  - 生产模式加载 `join(__dirname, '../dist/index.html')`（C3）。
+- **后端桥接**：`resolveChannelServicePath()` 多候选探测后用 `require()` 加载 `channel.js`（同一进程内，非子进程），创建单例 `ChannelService` 并 `initialize()`：
+  - 开发：`<repo>/desktop/../backend/src/lib/channel.js`；
+  - 生产：`app.asar/vendor/backend/src/lib/channel.js` → `resources/vendor/...` → `<app>/../backend/...` 兜底（C1/H9）。
+- **事件转发**：`status` → `channel:status`，`peer:connected` → `peer:connected`。
+- **IPC handler**（invoke 型）：`channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath`、`dialog:selectFolder`、`file:rename`、`file:delete`、`app:quit`。
+- **单向 IPC（send 型）**：`renderer:log`、`minimize-window`、`maximize-window`、`close-window`。
+- **注册幂等**：`handle()` / `listen()` 先移除同名旧 handler / listener，因此 `setupIpcHandlers()` 可重复执行（macOS 复活路径需要）。
+- **入参校验** `validateChannelPayload`：必填字段非空 + 任意字符串字段长度 ≤ 10000；`channel:addFile` 额外用 `isValidFileContent()` 校验负载类型与体积（≤ 10 MB）。
+- **macOS 生命周期**：`window-all-closed` 在 darwin 上**不**关闭服务（频道继续运行），`activate` 时若服务缺失则重建（M1）。
+
+### 4.6 `desktop/src/electron/preload/index.js` — 预加载桥
+
+`contextBridge.exposeInMainWorld('electron', …)` 暴露：
+
+```js
+window.electron.ipcRenderer.send / on / removeListener / invoke   // 仅白名单频道
+window.electron.log.info / warn / error          // → 'renderer:log'
+window.electron.window.close / minimize / maximize
+```
+
+白名单外的频道名直接忽略（send/on）或 `Promise.reject`（invoke）。
+`on()` 会把回调登记到 `listenerRegistry`，`removeListener()` 用同一登记表精确摘除（组件卸载不再抛 `TypeError`）。
+
+### 4.7 `desktop/src/renderer` — 渲染进程
+
+| 文件 | 职责 |
+|------|------|
+| `main.ts` | 创建 Vue app，装配 Pinia、Router，**本地引入 bootstrap CSS/JS**，挂载 `#app` |
+| `App.vue` | 无边框顶栏（`-webkit-app-region: drag`）+ 最小化/最大化/关闭按钮 |
+| `router/index.ts` | hash 路由，仅一条 `/` → `Channels` |
+| `lib/api.ts` | `IPC_CHANNELS` 常量副本、`window.electron` 全局类型声明、`api.channel.*` 封装 |
+| `store/channel.ts` | Pinia store：`channels` / `currentChannelId` 与操作方法；`listenStatus()` 订阅主进程推送的状态 |
+| `views/Channels.vue` | 频道表格 + Create/Join/Info 三个 Modal + Toast + 自定义确认弹窗 + 文件重命名/删除 |
+
+---
+
+## 5. 核心流程
+
+### 5.1 创建频道 `createChannel(name, localDataFolder?)`
+
+```
+用户输入名称
+  └─ 同名校验：内存实例查重（命中即拒绝）
+  └─ 旧配置同名条目：移除配置项，但 **旧 storage 目录改名保留**（storage_xxx.replaced-<ts>），
+     不再直接 rmSync —— 同名创建不得不可逆地销毁旧频道数据
+  └─ 解析 localDataFolder：
+        未提供        → <dataPath>/<name>
+        相对路径      → 解析到 <dataPath> 内，越界（../）则拒绝
+        绝对路径      → 直接采用（用户显式指定）
+  └─ 创建 storage 目录 <dataPath>/storage_<timestamp>
+  └─ new Corestore(storage) → new Hyperdrive(corestore) → await drive.ready()
+  └─ channelId = drive.key.toString('hex')
+  └─ 关闭 corestore（此时只需密钥，不需要保持连接）
+  └─ 写入配置：role = writer；若是首个频道则设为 default_channel_id
+  └─ 建立内存 instance（状态 = stopped），落盘配置
+```
+
+要点：**创建阶段不联网、不加入 swarm**，仅生成密钥并落盘；真正联网发生在 `startChannel`。
+
+> 注：`initialize()` 会为配置里的每个频道预建占位 instance，因此"同名覆盖"分支在常规流程中不可达；保留它是防御性加固。
+
+### 5.2 启动频道 `startChannel(id)`
+
+```
+校验 instance 存在、当前非 running
+  └─ 若处于中间态 → 先 _stopChannelSafely + 等 500ms 释放文件锁
+  └─ 按 role 分派：
+       writer → _runWriter(id)
+       reader → _runReader(id, localDataFolder)      ← reader 也能用 startChannel 启动
+  └─ 失败时只释放资源，**绝不删除 storage / 配置**（C5）
+```
+
+**锁语义（C5）**：storage 的互斥是 `<storage>/CORESTORE` 上的 fd 锁（hypercore-storage → device-file → fd-lock）。旧代码会去删 `<storage>/db/LOCK`（根本不是争用对象），并且在报错分支里 `rmSync` 整个 storage —— 那是把"另一个进程正在用"当成"数据损坏"来销毁。现在：
+
+- 不再删除任何锁文件；
+- 错误判定收紧为 `err.code === 'LOCKED' | 'ELOCKED'` 或消息精确包含 `File descriptor could not be locked`；
+- 命中锁冲突 → 停止启动、如实报错、**保留 storage 与配置**。
+
+**writer 路径 `_runWriter(id)`**：
+
+```
+new Corestore(storage) → new Hyperdrive(corestore, key) → await drive.ready()
+new Hyperswarm()，监听 'connection' → drive.replicate(conn) + emit 'peer:connected'
+swarm.join(drive.discoveryKey, { server: true, client: true })   ← writer 同时做服务端
+await discovery.flushed() → drive.findingPeers() → await swarm.flush()
+置 status = running，startTime = now，配置写 wasRunning = true
+【writer 专属】建立本地目录联动：
+    new LocalDrive(localDataFolder)
+    chokidar.watch(localDataFolder, { ignoreInitial: true })
+      → 任何变更 → 300ms 防抖 → _syncWriter(id)
+    立即执行一次 _syncWriter(id) 处理存量文件
+```
+
+### 5.3 同步引擎
+
+| 角色 | MirrorDrive 方向 | prune | 触发机制 |
+|------|-----------------|-------|----------|
+| writer | `MirrorDrive(local, drive)` 本地 → drive | **true** | chokidar 文件监听（300ms 防抖）+ 启动时一次全量 |
+| reader | `MirrorDrive(drive, local)` drive → 本地 | false | `drive.watch('/')` 版本变更事件 |
+
+三条关键约束：
+
+1. **每次同步都新建 MirrorDrive**（C4）：`mirror-drive@1.14.2` 的 `[Symbol.asyncIterator]` 返回同一个 generator，首轮遍历后即耗尽；复用实例等于"同步了个寂寞"。
+2. **同一频道的同步串行化**（H3）：`inst.writerChain` / `inst.readerChain` 串联执行，避免两个 mirror 同时写同一个 drive。
+3. **本地目录缺失时不做 prune**（H3）：writer 同步前检查 `fs.existsSync(localDataFolder)`，目录被卸载/删除时跳过，绝不因此清空频道内容。
+
+**删除如何传到 reader（H6）**：writer 用 `prune:true`，本地删除会从 drive 里移除；reader 侧**不开 prune**（避免误删用户自己放在目录里的文件），而是用 manifest 精确比对：
+
+```
+manifest: <dataPath>/manifests/<channelId>.json   ← 记录"已同步到本地"的路径集合
+每次 reader 同步后：_propagateRemoteDeletions(id)
+    列出 drive 当前路径 → 与 manifest 求差 → 只删除"曾经同步过、如今 drive 里没有"的本地文件
+    → 更新 manifest
+```
+
+### 5.4 加入频道 `joinChannel(id, localDataFolder?)`（reader 路径）
+
+```
+id 必须匹配 /^[0-9a-f]{64}$/i，否则拒绝并提示"需要 64 位 hex drive key"
+  └─ 若 id 已在 instances 中 → 用其配置继续
+  └─ 若 id 未知 → **按 drive key 注册为 reader 频道**（name = reader_<id前8位>），
+     生成新的 storage 目录，写入配置（role = reader）        ← H5：GUI 可直接加入陌生频道
+  └─ 解析 localDataFolder：未提供 → <dataPath>/reader_<id前8位>；相对路径做越界校验
+  └─ new Corestore(storage) → new Hyperdrive(corestore, key) → await drive.ready()
+  └─ new Hyperswarm() → swarm.join(discoveryKey, { server: false, client: true })  ← reader 仅客户端
+  └─ new LocalDrive(folder)
+  └─ drive.watch('/') 常驻监听：version 变化 → _syncReader(id) 增量同步
+  └─ 失败路径释放 corestore / swarm / watcher 等全部资源（C6），不残留半开实例
+```
+
+### 5.5 停机 `stopChannel(id)` / `_stopChannelSafely(id)`
+
+严格按依赖倒序释放资源，每一步独立 try/catch 吞掉异常：
+
+```
+关闭 chokidar watcher
+  → discovery.destroy()
+  → swarm.leave(drive.discoveryKey) + swarm.clear()
+  → mirror.close()（仅当确实存在 close 方法；mirror-drive@1.14.2 没有）
+  → driveWatcher.return()
+  → local.close()
+  → drive.close()
+  → corestore.close()
+  → 置空引用、status = stopped、清除目录大小缓存
+```
+
+停机后配置写 `wasRunning = false`；而 `close()`（应用退出）则把仍在运行的频道标记为 `wasRunning = true` 后再停机，以实现**下次启动自动恢复**。
+
+### 5.6 删除频道 `deleteChannel(id)`
+
+停机 → 递归删除 `<dataPath>/storage_<timestamp>` → 移除内存 instance 与配置项 → 删除该频道的 manifest → 若删除的是默认频道则把 `default_channel_id` 指向剩余第一个（无剩余则置 null）→ 保存配置。
+
+> 本地数据目录 `localDataFolder` **不会**被删除（除非用户主动清理）。
+
+### 5.7 状态流转
+
+```
+        createChannel                startChannel / joinChannel
+idle ────────────────────► stopped ────────────────────────────► starting
+                            ▲                                        │
+                            │                              成功 ──────┴──────► running
+                            │                                        │
+                            └──────────── stopChannel / 出错回滚 ◄───┘
+```
+
+- `starting` 期间任何异常都会回落到 `stopped`。
+- 锁冲突（`LOCKED`）只回落到 `stopped` 并报错，**不会**删除该频道的 storage 或配置。
+
+### 5.8 IPC 通信链路（桌面端）
+
+```
+渲染进程 (Vue)
+  │  store/channel.ts → api.ts → window.electron.ipcRenderer.invoke(channel, payload)
+  ▼
+preload (contextBridge 白名单过滤)
+  ▼
+主进程 ipcMain.handle → 参数校验 → channelService.<方法>()
+  ▼
+ChannelService → 写盘 / 组网 / 同步
+  ▼
+主进程 webContents.send('channel:status', snapshot)
+  ▼
+preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
+```
+
+频道 CRUD 与状态类 handler（`channel:create/join/leave/delete/start/stop/list/info`）执行完成后**直接返回最新状态快照**，前端无需额外拉取。
+
+例外：`channel:clear` 无返回值、`channel:addFile` 返回布尔值、`file:rename` / `file:delete` 返回布尔值 —— 这几个 handler 不返回快照，前端需依赖 `channel:status` 推送或自行重新拉取。
+
+---
+
+## 6. 数据与目录布局
+
+```
+~/.hyperdistribute/
+├── config.json                 ← 频道元数据、默认频道、数据路径
+└── data/
+    ├── storage_<timestamp>/     ← 每频道一个 corestore/hyperdrive 数据库
+    │   └── db/                 ← corestore 内部数据库目录（结构为示意，未在运行时核对）
+    │       └── oplog / core / index/   ← 未在运行时核对
+    ├── manifests/
+    │   └── <channelId>.json     ← reader 端"已同步文件"清单，用于传播删除（H6）
+    ├── <channelName>/           ← writer 默认本地目录
+    └── reader_<id8>/            ← reader 默认本地目录
+```
+
+- 频道 ID = Hyperdrive 公钥的 Hex 字符串（64 个十六进制字符），即加入频道所需的唯一凭据。
+- `storage_*` 是加密/版本化的内容存储，`localDataFolder` 是明文落地目录，二者通过 MirrorDrive 保持一致。
+
+---
+
+## 7. 安全措施
+
+| 位置 | 措施 |
+|------|------|
+| `channel.js: createChannel/joinChannel` | 相对路径必须落在 `dataPath` 内（`isPathInside` 边界校验），拒绝 `../` 穿越 |
+| `channel.js: addFile` | 文件名去除前导斜杠与 `..`，且要求净化结果与原名完全一致，否则拒绝；再校验最终路径在目录内 |
+| `channel.js: addFile`（M8） | 负载必须是文本 / Buffer / ArrayBuffer / TypedArray；其它类型直接拒绝，不再把对象写成字面量 `"{}"` |
+| `electron.js: validateChannelPayload` | 必填字段校验 + 字符串长度上限 10000 |
+| `electron.js: isValidFileContent` | `channel:addFile` 的负载类型与体积校验（≤ 10 MB） |
+| `electron.js: file:rename / file:delete` | `resolve()` 归一后用 `isPathInside()` 做**带分隔符的边界判断**，同前缀目录无法绕过（C3 轮修复，M7） |
+| `electron.js: file:rename`（M7） | 只给文件名（不含目录分隔符）时，重命名保留原所在子目录，不会把文件挪到频道根目录 |
+| `preload/index.js` | IPC 频道白名单，渲染进程无法调用未列出的频道 |
+| `electron.js` | `contextIsolation: true`、`nodeIntegration: false` |
+
+> 原先的死代码 `sanitizePath()` 已删除：它没有任何调用点，真正的边界判断由 `isPathInside()` 承担。
+
+---
+
+## 8. 已知限制与待办
+
+**仍存在的限制**
+
+1. **`log4js` 依赖未使用**，日志实际走 `console.log` / TUI 日志面板。
+2. **`peer:connected` 事件未被渲染进程消费**，peer 上线没有 UI 反馈。
+3. **`config:get` / `config:set`** 在 preload 白名单中但主进程无对应 handler，调用会失败。
+4. **`channel:join` 强制要求 `localDataFolder`**（IPC 层），而后端允许省略并自动生成 `reader_*` 目录 —— 两端口径不一致。
+5. **macOS 构建未验证**：打包配置里保留了 dmg target，但只在 Windows 上验证过免安装目录。
+6. **NSIS 安装包未验证**：只验证了 `electron-builder --dir --win` 的免安装目录产物。
+7. **安装包未签名**：Windows 上会显示"未知发布者"。
+8. **同名创建频道**会替换配置项（旧 storage 改名保留，见 §5.1）；该分支目前不可达，属防御性加固。
+9. **macOS 专属路径未实机验证**：darwin 下的"关窗不销毁服务 / 复活重建 handler"（M1）只做了代码层改动与逻辑审查，没有在 macOS 机器上跑过。
+
+**本轮已解决（不再列为限制）**
+
+- 桌面端可直接加入陌生频道（无需手写 config）。
+- "Leave" 按钮现在有完整交互：TUI 与 Electron 都有确认弹窗，先停机再按需清理本地数据。
+- `clearChannelData('local')` 真正删除本地目录内容。
+- 锁冲突不再销毁数据。
+- 目录大小统计不再阻塞事件循环。
+- Info 弹窗的计数与列表一致，并区分"本地目录文件"与"drive 条目"。
+- TUI 不再显示恒为 0 的 DHT 列。
+- preload 暴露 `removeListener`。
+
+---
+
+## 9. 已知的环境约束
+
+### 9.1 `HOME` / `USERPROFILE` 必须指向一个"像样的"家目录
+
+Chromium 会把 Electron 的漫游应用数据目录解析为 `$HOME\AppData\Roaming`（Windows 下 `app.getPath('appData')` 的实测结果）。如果 `HOME`/`USERPROFILE` 指向一个**空目录**，Chromium 在初始化 profile 时会命中 CHECK 失败（异常码 `0x80000003`），进程在 `app.whenReady()` **之前**就被打死，表现为"双击没反应"。
+
+实测结论（最小 Electron 应用复现，与本项目代码无关）：
+
+| 场景 | 结果 |
+|------|------|
+| 真实 HOME | 正常启动 |
+| HOME 指向空目录 | 启动即崩（`0x80000003`） |
+| HOME 指向空目录，但预先建好 `AppData\Roaming` | **正常启动** |
+| HOME 指向空目录，只建 `AppData\Local` | 仍然崩溃 |
+
+**本项目的处理**：`desktop/src/electron/main/electron.js` 在模块加载时调用 `ensureHomeSkeleton()`，为 `HOME` 与 `USERPROFILE` 各创建 `AppData\Roaming` 与 `AppData\Local`（**仅绝对路径**，POSIX 风格的 `HOME` 会被跳过，避免按当前盘符解析到错误位置）。该函数运行在 Chromium profile 初始化之前，因此应用在任何 HOME 下都能启动（已用打包产物实测 5/5 通过，含 HOME-only 与 USERPROFILE-only 组合）。
+
+> 对后端 CLI（纯 Node）没有这个问题：`os.homedir()` 只是用来定位 `~/.hyperdistribute`。
+
+---
+
+## 10. 构建与运行
+
+### 10.1 后端（TUI）
+
+```bash
+cd hyperdistribute/backend
+npm start                      # 启动 TUI（等价于 node src/main.cjs --screen）
+node src/main.cjs --create-channel <name>
+node src/main.cjs --start-channel <channelId>    # 前台常驻，Ctrl+C 优雅退出
+node src/main.cjs --join-channel <channelId>      # 前台常驻，Ctrl+C 优雅退出
+node src/main.cjs --leave-channel <channelId>
+node src/main.cjs --delete-channel <channelId>
+node src/main.cjs --set-data-path <path>
+```
+
+TUI 内可用命令：`create <name> [folder]`、`join <id> [folder]`、`start <id>`、`stop <id>`、`leave <id>`、`delete <id>`、`info <id>`、`list`、`set-data-path <path>`、`exit`。
+
+> CLI 语义：`--create/--delete/--leave/--set-data-path` 是**一次性命令**，执行完关闭服务并退出；`--start/--join` **前台常驻**，收到 SIGINT/SIGTERM 时会先 `close()`（记录 `wasRunning`、释放 storage 锁）再退出。
+
+### 10.2 桌面端
+
+```bash
+cd hyperdistribute/desktop
+npm install                     # 安装依赖（npm 11 不会自动执行 install scripts，需手动补 electron/esbuild/vue-demi）
+npm run prepare:backend         # vendor backend/shared 源码 → vendor/
+npm run generate:icons          # 生成 build/icon.png|.ico|.icns
+npm run dev                     # Vite dev server (:5173) + Electron
+npm run build:electron          # 仅构建渲染层与主进程 → dist/ + dist-electron/
+npm run build                   # 构建 + electron-builder 打包 → dist_release/
+```
+
+> `vite build` **必须以 `desktop/` 为根**（`index.html` 在该目录）。在仓库根执行会报 `Could not resolve entry module "index.html"`。
+
+**已验证的打包产物**：
+
+```bash
+node node_modules/electron-builder/cli.js --projectDir <desktop> --dir --win
+# → desktop/dist_release/win-unpacked/HyperDistribute.exe
+```
+
+**打包链路要点**（踩过的坑，改动时务必保持）：
+
+- `build.files` **只能写项目级字符串数组**，平台差异用宏表达；写 `win.files` / `mac.files` 会被 electron-builder 当成独立 matcher，最终把整个 app 目录打进 asar。
+- `prepare-backend.js` 会把仓库根的 `package-lock.json` 暂存为 `desktop/package-lock.json`；缺了它 electron-builder 的 `node-dep-tree` 返回空数组，依赖不会进包。
+- `electronVersion` 必须显式写死（monorepo 下探测不到 electron 版本会报 `Cannot compute electron version`）。
+- 非目标平台的预编译用宏剪枝：`"!**/prebuilds/!(${platform}-${arch})/**"`。
+- `vendor/` 只放 backend/shared **源码**（≈43 KB），运行期依赖由 electron-builder 从 desktop 的 `dependencies` 收集进 `app.asar/node_modules`。
+
+---
+
+## 11. 端到端示例：两台机器分发一个目录
+
+```
+机器 A（writer）                                机器 B（reader）
+──────────────────────────────────────         ─────────────────────────────────────
+create my-files                               拿到 channelId（64位 hex）
+  └─ 生成 drive key，记入 config.json
+start <id>
+  └─ swarm.join(discoveryKey, server+client)
+  └─ chokidar 监听本地目录
+  └─ 向 DHT/relay 广播可发现
+                                               直接在 GUI 里 "Join Channel"
+                                               粘贴 channelId → 选本地目录
+                                                 └─ 后端按 drive key 自动注册为 reader
+                                                 └─ swarm.join(client only)
+                                                 └─ MirrorDrive(drive→local)
+                                                 └─ 自动落盘全部文件
+                                                 └─ drive.watch('/') 常驻增量同步
+往 my-files 里放文件
+  └─ chokidar 触发 → 300ms 防抖
+  └─ MirrorDrive(local→drive, prune) → drive version++
+                                               drive.watch('/') 收到 version 变化
+                                                 └─ _syncReader → 本地新增文件
+删除 my-files 里的文件
+  └─ writer prune → drive 中删除
+                                               manifest 比对 → 本地对应文件被删除
+```
+
+前提：两台机器需能通过 DHT/relay 互相发现（同一局域网通常可直接发现；跨网需至少一端可达 relay）。
+
+> 注意：reader 侧走 `joinChannel`（GUI 的 Join 按钮）即可，`startChannel` 现在也支持 reader 角色，两者都会建立镜像与 `drive.watch()`。
+
+---
+
+## 12. 修复记录（2026-12-26）
+
+| 级别 | 编号 | 一句话 |
+|------|------|--------|
+| Critical | C1 | 打包后端不可达 → vendor backend/shared 源码 + 多候选路径解析 |
+| Critical | C2 | 缺图标导致打包失败 → 自写 PNG/ICO/ICNS 编码器生成图标 |
+| Critical | C3 | 生产 `loadFile` 路径跳出 asar → `join(__dirname,'../dist/index.html')` |
+| Critical | C4 | reader 复用过期的 MirrorDrive 迭代器 → 每次同步新建 |
+| Critical | C5 | 锁冲突被当成数据损坏并删库 → 只报错、保留数据、精确判定 |
+| Critical | C6 | join 失败路径泄漏 corestore/swarm → 完整释放 |
+| High | H1 | 配置损坏即永久丢失 → 改名保留 `.broken-<ts>` |
+| High | H2 | 配置非原子写 → tmp + rename |
+| High | H3 | writer 同步并发 + 目录缺失误 prune → 串行化 + 存在性守卫 |
+| High | H4 | reader 角色无法启动 → `startChannel` 支持 reader |
+| High | H5 | 无法加入陌生频道 → 按 drive key 注册为 reader |
+| High | H6 | 删除不传播到 reader → writer prune + reader manifest 比对 |
+| High | H7 | `clearChannelData('local')` 不删数据、退出不先停机 → 真删 + 先停后清 |
+| High | H8 | Bootstrap 走 CDN → 本地打包引入 |
+| High | H9 | 打包链断裂（版本探测 / lockfile / 依赖裁剪）→ 全部打通并验证 |
+| Medium | M1 | macOS 关窗后复活成"空服务" → darwin 不销毁服务 + handler 幂等注册（**仅代码层面，macOS 未实机验证**） |
+| Medium | M2 | 锁清理打错文件 + 错误匹配过宽 → 并入 C5 |
+| Medium | M3 | CLI 不退出 / TUI 退出不等清理 → 一次性命令退出 + SIGINT 优雅关闭 |
+| Medium | M4 | `set-data-path` 只打印不生效 → 真正写入并落盘 |
+| Medium | M5 | 状态轮询同步全目录扫描 → 异步测量 + TTL 缓存 |
+| Medium | M6 | Info 弹窗列表与计数不符、实为本地扫描 → 区分本地文件与 drive 条目 |
+| Medium | M7 | 重命名把子目录文件挪到频道根 → 保留原目录 |
+| Medium | M8 | `addFile` 把负载写成 `"{}"` → 类型校验 + 正确编码 |
+| Low | — | 删除死代码 `sanitizePath`、未使用的 `writerMirror`；修正 sizeCache 归属；TUI 去掉恒 0 的 DHT 列；preload 补 `removeListener` |
+| 额外 | — | `createChannel` 同名覆盖不再 rmSync 旧 storage（改名保留） |
+| 额外 | — | HOME 指向空目录时 Chromium 启动即崩 → `ensureHomeSkeleton()` 预建目录骨架 |
+
+---
+
+## 13. 一句话总结
+
+HyperDistribute = **Hyperdrive 提供的版本化 P2P 文件通道** + **MirrorDrive 提供的目录镜像** + **Hyperswarm 提供的网络发现**；`ChannelService` 是唯一业务内核（被 TUI 与 Electron 共享），上层只做"配置持久化 + IPC 桥 + UI"。

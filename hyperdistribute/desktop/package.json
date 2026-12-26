@@ -1,0 +1,76 @@
+{
+  "name": "hyperdistribute-desktop",
+  "version": "1.0.0",
+  "description": "HyperDistribute P2P Channel Desktop GUI",
+  "main": "dist-electron/index.js",
+  "author": "xtrader",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "dev:electron": "vite",
+    "prepare:backend": "node scripts/prepare-backend.js",
+    "generate:icons": "node scripts/generate-icons.js",
+    "prebuild": "npm run prepare:backend && npm run generate:icons",
+    "build": "vite build && electron-builder",
+    "build:electron": "vite build",
+    "clean": "rimraf dist dist-electron vendor"
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "corestore": "^7.4.5",
+    "electron-updater": "^6.6.2",
+    "hyperdrive": "^13.0.1",
+    "hyperswarm": "^4.12.1",
+    "localdrive": "^2.2.0",
+    "log4js": "^6.9.1",
+    "mirror-drive": "^1.5.1"
+  },
+  "devDependencies": {
+    "@popperjs/core": "^2.11.8",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "bootstrap": "^5.3.6",
+    "bootstrap-icons": "^1.13.1",
+    "electron": "^35.7.5",
+    "electron-builder": "^24.9.1",
+    "pinia": "^2.1.0",
+    "vite": "^5.0.0",
+    "vite-plugin-electron": "^0.29.0",
+    "vite-plugin-electron-renderer": "^0.14.6",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.1"
+  },
+  "build": {
+    "appId": "com.hyperdistribute.app",
+    "productName": "HyperDistribute",
+    "electronVersion": "35.7.5",
+    "directories": {
+      "output": "dist_release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "vendor/**/*",
+      "package.json",
+      "!**/prebuilds/!(${platform}-${arch})/**"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.icns"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

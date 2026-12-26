@@ -1,0 +1,12 @@
+{
+  "name": "hyperdistribute",
+  "version": "1.0.0",
+  "description": "HyperDistribute P2P Channel System",
+  "license": "MIT",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "desktop",
+    "shared"
+  ]
+}
