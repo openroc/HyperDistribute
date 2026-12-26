@@ -131,24 +131,41 @@
 
     <!-- Info Modal - full screen: the content of the channel is the main
          thing to show, not a small dialog in the middle of the window. -->
-    <div class="modal fade" id="infoModal" tabindex="-1">
+    <div class="modal fade" id="infoModal" tabindex="-1" data-bs-theme="dark">
       <div class="modal-dialog modal-fullscreen">
         <div class="modal-content">
-          <div class="modal-header align-items-center">
-            <h5 class="modal-title d-flex align-items-center gap-2 flex-wrap">
-              <i class="bi bi-hdd-network"></i>
-              Channel Info
-              <span v-if="channelInfoData" class="fs-6 fw-normal text-muted">{{ channelInfoData.name }}</span>
-              <span v-if="channelInfoData" class="badge" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
-                {{ channelInfoData.role }}
-              </span>
-              <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ channelInfoData.status }}</span>
-            </h5>
-            <div v-if="channelInfoData" class="d-flex gap-3 flex-wrap ms-3 me-auto small">
-              <span><span class="text-muted">Local size</span> <strong>{{ formatSize(channelInfoData.size) }}</strong></span>
-              <span><span class="text-muted">Uptime</span> <strong>{{ formatUptime(channelInfoData.time) }}</strong></span>
-              <span><span class="text-muted">Drive version</span> <strong>{{ channelInfoData.running ? channelInfoData.version : '—' }}</strong></span>
-              <span><span class="text-muted">Peers</span> <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong></span>
+          <div class="modal-header info-header align-items-center">
+            <div class="d-flex align-items-center gap-3 min-w-0">
+              <div class="info-logo"><i class="bi bi-hdd-network"></i></div>
+              <div class="min-w-0">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <h5 class="modal-title mb-0">Channel Info</h5>
+                  <span v-if="channelInfoData" class="fs-6 fw-normal text-muted text-truncate">{{ channelInfoData.name }}</span>
+                  <span v-if="channelInfoData" class="badge" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
+                    {{ channelInfoData.role }}
+                  </span>
+                  <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ channelInfoData.status }}</span>
+                </div>
+                <div class="text-muted small">Hyperdrive channel</div>
+              </div>
+            </div>
+            <div v-if="channelInfoData" class="info-metrics ms-auto me-3">
+              <div class="info-metric">
+                <span>Local size</span>
+                <strong>{{ formatSize(channelInfoData.size) }}</strong>
+              </div>
+              <div class="info-metric">
+                <span>Uptime</span>
+                <strong>{{ formatUptime(channelInfoData.time) }}</strong>
+              </div>
+              <div class="info-metric">
+                <span>Drive version</span>
+                <strong>{{ channelInfoData.running ? channelInfoData.version : '—' }}</strong>
+              </div>
+              <div class="info-metric">
+                <span>Peers</span>
+                <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong>
+              </div>
             </div>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
@@ -158,44 +175,45 @@
               Loading channel information...
             </div>
             <div v-else-if="infoError" class="alert alert-danger mb-0">{{ infoError }}</div>
-            <template v-else-if="channelInfoData">
-              <div class="row g-3 h-100">
-                <!-- Left column: the identity of the channel. -->
-                <div class="col-xl-3 col-lg-4 info-side">
-                  <div class="mb-3">
-                    <div class="text-muted small">Channel ID</div>
-                    <div class="d-flex align-items-start gap-2">
-                      <code class="text-break flex-grow-1">{{ channelInfoData.id }}</code>
-                      <button class="btn btn-sm btn-outline-secondary text-nowrap" @click="copyToClipboard(channelInfoData.id, 'Channel ID')">
-                        <i class="bi bi-clipboard"></i> Copy ID
-                      </button>
-                    </div>
-                    <div class="form-text">Share this ID with the peers that should join this channel.</div>
+            <div v-else-if="channelInfoData" class="info-grid">
+              <!-- Left column: the identity of the channel. -->
+              <aside class="info-side">
+                <section class="info-card">
+                  <h6 class="info-card-title"><i class="bi bi-fingerprint"></i> Channel ID</h6>
+                  <div class="d-flex align-items-start gap-2">
+                    <code class="text-break flex-grow-1 info-code">{{ channelInfoData.id }}</code>
+                    <button class="btn btn-sm btn-outline-light text-nowrap" @click="copyToClipboard(channelInfoData.id, 'Channel ID')">
+                      <i class="bi bi-clipboard"></i> Copy ID
+                    </button>
                   </div>
+                  <div class="text-muted small mt-2">Share this ID with the peers that should join this channel.</div>
+                </section>
 
-                  <div class="mb-3">
-                    <div class="d-flex justify-content-between align-items-center gap-2">
-                      <div class="text-muted small">Local folder (this device)</div>
-                      <div class="btn-group btn-group-sm">
-                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">Open</button>
-                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, 'Folder path')">Copy</button>
-                      </div>
+                <section class="info-card">
+                  <h6 class="info-card-title"><i class="bi bi-folder2-open"></i> Local folder <span class="fw-normal text-muted">(this device)</span></h6>
+                  <div class="d-flex justify-content-between align-items-center gap-2">
+                    <code class="text-break small info-code">{{ channelInfoData.localDataFolder || '—' }}</code>
+                    <div class="btn-group btn-group-sm">
+                      <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">Open</button>
+                      <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, 'Folder path')">Copy</button>
                     </div>
-                    <code class="text-break d-block small">{{ channelInfoData.localDataFolder || '—' }}</code>
                   </div>
+                </section>
 
-                  <div class="mb-3">
-                    <div class="d-flex justify-content-between align-items-center gap-2">
-                      <div class="text-muted small">Local channel storage (copy of the channel data on this device)</div>
-                      <div class="btn-group btn-group-sm">
-                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="openFolder('storage')">Open</button>
-                        <button class="btn btn-outline-secondary" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, 'Storage path')">Copy</button>
-                      </div>
+                <section class="info-card">
+                  <h6 class="info-card-title"><i class="bi bi-hdd"></i> Local channel storage <span class="fw-normal text-muted">(copy of the channel data on this device)</span></h6>
+                  <div class="d-flex justify-content-between align-items-center gap-2">
+                    <code class="text-break small info-code">{{ channelInfoData.storage || '—' }}</code>
+                    <div class="btn-group btn-group-sm">
+                      <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="openFolder('storage')">Open</button>
+                      <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, 'Storage path')">Copy</button>
                     </div>
-                    <code class="text-break d-block small">{{ channelInfoData.storage || '—' }}</code>
                   </div>
+                </section>
 
-                  <div class="text-muted small">
+                <section class="info-card">
+                  <h6 class="info-card-title"><i class="bi bi-info-circle"></i> How this channel works</h6>
+                  <p class="text-muted small mb-0">
                     <template v-if="channelInfoData.role === 'writer'">
                       The writer uploads every file of the local folder into the channel. Deleting a shared file removes it
                       from the channel - for this device and for every peer that syncs it.
@@ -204,20 +222,22 @@
                       A reader downloads the channel content into the local folder. Local changes are never shared and are
                       overwritten by the next sync.
                     </template>
-                  </div>
-                </div>
+                  </p>
+                </section>
+              </aside>
 
-                <!-- Right column: the content of the channel as a tree. -->
-                <div class="col-xl-9 col-lg-8 info-content">
+              <!-- Right column: the content of the channel as a tree. -->
+              <main class="info-content">
                   <!-- The shared content of the channel (the drive). -->
-                  <div class="info-panel">
-                    <div class="d-flex justify-content-between align-items-center gap-2 mb-1 flex-wrap">
-                      <div class="d-flex align-items-center gap-2">
-                        <strong>Shared content (channel drive)</strong>
+                  <section class="info-panel">
+                    <div class="info-panel-head">
+                      <div class="d-flex align-items-center gap-2 min-w-0">
+                        <i class="bi bi-cloud-check info-panel-icon"></i>
+                        <strong class="text-truncate">Shared content (channel drive)</strong>
                         <span class="badge bg-info">{{ driveCountLabel }}</span>
                       </div>
-                      <div class="d-flex gap-2 align-items-center">
-                        <input v-model="driveFilter" class="form-control form-control-sm" style="width: 14rem"
+                      <div class="d-flex gap-2 align-items-center flex-shrink-0">
+                        <input v-model="driveFilter" class="form-control form-control-sm info-filter"
                                placeholder="Filter shared content" aria-label="Filter shared content">
                         <div class="btn-group btn-group-sm">
                           <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, true)">Expand all</button>
@@ -225,38 +245,41 @@
                         </div>
                       </div>
                     </div>
-                    <ul v-if="driveTree.length" class="list-unstyled tree-root mb-0" role="tree">
-                      <ChannelFileTreeNode
-                        v-for="node in driveTree"
-                        :key="'drive-' + node.path"
-                        :node="node"
-                        :depth="0"
-                        :expanded-paths="driveExpanded"
-                        @toggle="togglePath(driveExpanded, $event)"
-                      />
-                    </ul>
-                    <p v-else class="text-muted small mb-0">
-                      {{ channelInfoData.driveScanFailed
-                          ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
-                          : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
-                              ? 'The drive is only available while the channel is running.'
-                              : 'The channel drive is empty.') }}
-                    </p>
-                    <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-0 mt-1">
-                      Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} entries of the drive
-                      ({{ channelInfoData.driveFileCount }} files in total).
-                    </p>
-                  </div>
+                    <div class="info-panel-body">
+                      <ul v-if="driveTree.length" class="list-unstyled tree-root mb-0" role="tree">
+                        <ChannelFileTreeNode
+                          v-for="node in driveTree"
+                          :key="'drive-' + node.path"
+                          :node="node"
+                          :depth="0"
+                          :expanded-paths="driveExpanded"
+                          @toggle="togglePath(driveExpanded, $event)"
+                        />
+                      </ul>
+                      <p v-else class="text-muted small mb-0">
+                        {{ channelInfoData.driveScanFailed
+                            ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
+                            : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
+                                ? 'The drive is only available while the channel is running.'
+                                : 'The channel drive is empty.') }}
+                      </p>
+                      <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-0 mt-1">
+                        Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} entries of the drive
+                        ({{ channelInfoData.driveFileCount }} files in total).
+                      </p>
+                    </div>
+                  </section>
 
                   <!-- The local folder of this device. -->
-                  <div class="info-panel">
-                    <div class="d-flex justify-content-between align-items-center gap-2 mb-1 flex-wrap">
-                      <div class="d-flex align-items-center gap-2">
-                        <strong>Local files on this device</strong>
+                  <section class="info-panel">
+                    <div class="info-panel-head">
+                      <div class="d-flex align-items-center gap-2 min-w-0">
+                        <i class="bi bi-folder2-open info-panel-icon"></i>
+                        <strong class="text-truncate">Local files on this device</strong>
                         <span class="badge bg-secondary">{{ localCountLabel }}</span>
                       </div>
-                      <div class="d-flex gap-2 align-items-center">
-                        <input v-model="fileFilter" class="form-control form-control-sm" style="width: 14rem"
+                      <div class="d-flex gap-2 align-items-center flex-shrink-0">
+                        <input v-model="fileFilter" class="form-control form-control-sm info-filter"
                                placeholder="Filter local files" aria-label="Filter local files">
                         <div class="btn-group btn-group-sm">
                           <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, true)">Expand all</button>
@@ -264,32 +287,33 @@
                         </div>
                       </div>
                     </div>
-                    <ul v-if="localTree.length" class="list-unstyled tree-root mb-0" role="tree">
-                      <ChannelFileTreeNode
-                        v-for="node in localTree"
-                        :key="'local-' + node.path"
-                        :node="node"
-                        :depth="0"
-                        :expanded-paths="localExpanded"
-                        deletable
-                        show-ownership
-                        :delete-title="deleteHint(node)"
-                        @toggle="togglePath(localExpanded, $event)"
-                        @delete="confirmDeleteFile"
-                      />
-                    </ul>
-                    <p v-else class="text-muted small mb-0">
-                      {{ fileFilter ? 'No file matches the filter.' : 'This folder is empty.' }}
-                    </p>
-                    <p v-if="channelInfoData.fileCountTruncated" class="text-muted small mb-0 mt-1">
-                      Showing the first {{ channelInfoData.files?.length ?? 0 }} of {{ channelInfoData.fileCount }} entries
-                      ({{ channelInfoData.localFileCount }} files in total).
-                      <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">Load more</button>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </template>
+                    <div class="info-panel-body">
+                      <ul v-if="localTree.length" class="list-unstyled tree-root mb-0" role="tree">
+                        <ChannelFileTreeNode
+                          v-for="node in localTree"
+                          :key="'local-' + node.path"
+                          :node="node"
+                          :depth="0"
+                          :expanded-paths="localExpanded"
+                          deletable
+                          show-ownership
+                          :delete-title="deleteHint(node)"
+                          @toggle="togglePath(localExpanded, $event)"
+                          @delete="confirmDeleteFile"
+                        />
+                      </ul>
+                      <p v-else class="text-muted small mb-0">
+                        {{ fileFilter ? 'No file matches the filter.' : 'This folder is empty.' }}
+                      </p>
+                      <p v-if="channelInfoData.fileCountTruncated" class="text-muted small mb-0 mt-1">
+                        Showing the first {{ channelInfoData.files?.length ?? 0 }} of {{ channelInfoData.fileCount }} entries
+                        ({{ channelInfoData.localFileCount }} files in total).
+                        <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">Load more</button>
+                      </p>
+                    </div>
+                  </section>
+              </main>
+            </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-secondary" :disabled="infoLoading" @click="refreshChannelInfo">
@@ -414,7 +438,7 @@ function confirmAction(title: string, message: string, onConfirm: () => void) {
   const safeMessage = escapeHtml(message).replace(/\r?\n/g, '<br>');
   const modalId = `confirmModal-${++confirmModalCounter}`;
   const modalHtml = `
-    <div class="modal fade" id="${modalId}" tabindex="-1">
+    <div class="modal fade" id="${modalId}" tabindex="-1" data-bs-theme="dark">
       <div class="modal-dialog modal-sm">
         <div class="modal-content">
           <div class="modal-header">
@@ -790,34 +814,181 @@ async function confirmDeleteFile(node: FileTreeNode) {
 </script>
 
 <style scoped>
+/* Bootstrap has no .min-w-0 utility - the flex children of the header and
+   of the panels need it to be able to shrink inside their row. */
+.min-w-0 {
+  min-width: 0;
+}
+
+/* The dialog uses the dark theme of the main window - the modal element
+   carries data-bs-theme="dark", so every Bootstrap component inside it
+   (form controls, buttons, the close button) is dark as well. */
+.info-header {
+  background: var(--bs-tertiary-bg);
+  border-bottom: 1px solid var(--bs-border-color-translucent);
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.info-logo {
+  width: 2.5rem;
+  height: 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
+  color: #fff;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.info-metrics {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.info-metric {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  padding: 0.3rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--bs-border-color-translucent);
+  min-width: 6.5rem;
+}
+
+.info-metric span {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bs-secondary-color);
+}
+
+.info-metric strong {
+  font-size: 0.95rem;
+}
+
+/* The body fills the whole dialog: the two columns and both trees use the
+   complete height instead of a fixed 38vh box. */
 .info-body {
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.info-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 22rem) minmax(0, 1fr);
 }
 
 .info-side {
-  border-right: 1px solid rgba(128, 128, 128, 0.25);
-  padding-right: 1rem;
+  min-width: 0;
+  overflow: auto;
+  padding: 1rem;
+  border-right: 1px solid var(--bs-border-color-translucent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.info-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bs-border-color-translucent);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+}
+
+.info-card-title {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bs-secondary-color);
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.info-code {
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  padding: 0.2rem 0.4rem;
+  color: var(--bs-code-color);
 }
 
 .info-content {
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
 }
 
 .info-panel {
-  border: 1px solid rgba(128, 128, 128, 0.25);
-  border-radius: 6px;
-  padding: 0.75rem;
-  margin-bottom: 1rem;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bs-border-color-translucent);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
-.info-panel:last-child {
-  margin-bottom: 0;
+.info-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.85rem;
+  border-bottom: 1px solid var(--bs-border-color-translucent);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.info-panel-icon {
+  color: var(--bs-info);
+}
+
+.info-filter {
+  width: 13rem;
+}
+
+.info-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.4rem 0.5rem;
 }
 
 .tree-root {
-  max-height: 38vh;
-  overflow: auto;
   margin: 0;
   padding: 0;
+}
+
+/* Narrow windows: one column, the panels scroll with the page. */
+@media (max-width: 900px) {
+  .info-grid {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+
+  .info-side {
+    overflow: visible;
+    border-right: none;
+    border-bottom: 1px solid var(--bs-border-color-translucent);
+  }
+
+  .info-panel {
+    flex: 0 0 auto;
+    min-height: 14rem;
+  }
 }
 </style>

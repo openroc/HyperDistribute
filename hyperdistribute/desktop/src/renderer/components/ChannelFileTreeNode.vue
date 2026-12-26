@@ -19,7 +19,7 @@
       <span v-else class="tree-toggle-spacer me-1"></span>
 
       <i :class="node.isDir ? 'bi bi-folder-fill tree-dir' : 'bi bi-file-earmark tree-file'" class="me-1"></i>
-      <span class="tree-name text-break" :title="node.path">{{ node.name }}</span>
+      <span class="tree-name text-break" :class="{ 'tree-name-tree': node.isDir }" :title="node.path">{{ node.name }}</span>
 
       <span v-if="node.isDir" class="badge bg-secondary ms-2 tree-count">
         {{ node.fileCount }} {{ node.fileCount === 1 ? 'file' : 'files' }}
@@ -37,7 +37,7 @@
       <button
         v-if="deletable"
         type="button"
-        class="btn btn-sm btn-outline-danger ms-2"
+        class="btn btn-sm btn-outline-danger ms-2 tree-delete"
         :title="deleteTitle"
         @click="$emit('delete', node)"
       >
@@ -127,13 +127,25 @@ function ownershipClass(node: FileTreeNode): string {
   display: flex;
   align-items: center;
   gap: 0.15rem;
-  padding-top: 1px;
-  padding-bottom: 1px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: 0.25rem;
   border-radius: 4px;
 }
 
 .tree-row:hover {
   background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* The delete button stays quiet until the row is hovered. */
+.tree-delete {
+  opacity: 0.55;
+  transition: opacity 0.12s ease-in-out;
+}
+
+.tree-row:hover .tree-delete,
+.tree-delete:focus-visible {
+  opacity: 1;
 }
 
 .tree-toggle {
@@ -149,6 +161,10 @@ function ownershipClass(node: FileTreeNode): string {
 
 .tree-name {
   min-width: 0;
+}
+
+.tree-name-tree {
+  font-weight: 600;
 }
 
 .tree-dir {
