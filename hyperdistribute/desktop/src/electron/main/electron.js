@@ -1,7 +1,7 @@
 // desktop/src/electron/main/electron.js
 // Electron main process with IPC handlers bridging to ChannelService
 
-const { app, ipcMain, BrowserWindow, dialog } = require('electron');
+const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron');
 const { join, resolve, dirname, isAbsolute } = require('path');
 const fs = require('fs');
 
@@ -234,10 +234,30 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:info', async (event, { id }) => {
+    handle('channel:info', async (event, { id, limit }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
-      return channelService.getChannelInfo(id);
+      return channelService.getChannelInfo(id, { limit });
+    });
+
+    // Opens one of the folders that belong to a channel in the file manager.
+    // The renderer never passes a path: it only selects which of the two
+    // known folders of the channel should be opened, so it cannot use this
+    // bridge to reach an arbitrary location of the file system.
+    handle('channel:openFolder', async (event, { id, target }) => {
+      const validationError = validateChannelPayload({ id }, ['id']);
+      if (validationError) throw new Error(validationError);
+      let folder = null;
+      if (target === 'storage') {
+        folder = channelService.getStoragePath(id);
+      } else {
+        folder = channelService.getLocalPath(id);
+      }
+      if (!folder) throw new Error('Channel not found');
+      if (!fs.existsSync(folder)) throw new Error(`Folder does not exist: ${folder}`);
+      const error = await shell.openPath(folder);
+      if (error) throw new Error(error);
+      return true;
     });
 
     handle('channel:clear', async (event, { id, clearType }) => {

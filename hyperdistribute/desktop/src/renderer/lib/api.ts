@@ -14,6 +14,7 @@ const IPC_CHANNELS = {
   CHANNEL_CLEAR: 'channel:clear',
   CHANNEL_ADD_FILE: 'channel:addFile',
   CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
+  CHANNEL_OPEN_FOLDER: 'channel:openFolder',
   PEER_LIST: 'peer:list',
   PEER_CONNECTED: 'peer:connected',
   PEER_DISCONNECTED: 'peer:disconnected',
@@ -63,8 +64,10 @@ export const api = {
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_START, { id }),
     stop: (id: string) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_STOP, { id }),
-    info: (id: string) =>
-      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_INFO, { id }),
+    info: (id: string, limit?: number) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_INFO, { id, limit }),
+    openFolder: (id: string, target: 'local' | 'storage') =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_OPEN_FOLDER, { id, target }),
     onStatus: (callback: (data: unknown[]) => void) =>
       window.electron.ipcRenderer.on(IPC_CHANNELS.CHANNEL_STATUS, callback),
   },

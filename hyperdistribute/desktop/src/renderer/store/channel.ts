@@ -13,6 +13,19 @@ function getElectron() {
 export interface ChannelFile {
   name: string;
   size: number;
+  // Directories are listed as well (the name ends with a slash).
+  isDir?: boolean;
+  // True when the file is part of the shared channel content. The backend
+  // decides this, because it knows all shared entries and not only the ones
+  // that fit into the (capped) listing.
+  shared?: boolean;
+}
+
+// An entry of the channel drive - the content that is shared with the peers.
+export interface DriveEntry {
+  name: string;
+  size: number | null;
+  isDir?: boolean;
 }
 
 export interface ChannelInfo {
@@ -33,6 +46,13 @@ export interface ChannelInfo {
   fileCountTruncated?: boolean;
   // Number of entries in the drive (the channel content itself).
   driveFileCount?: number | null;
+  // True when the drive listing was capped and driveFiles[] is only a subset.
+  driveFileCountTruncated?: boolean;
+  // The listed entries of the drive.
+  driveFiles?: DriveEntry[];
+  // True while the channel is running - a stopped channel has no drive, so
+  // version and peers are unknown instead of zero.
+  running?: boolean;
 }
 
 export const useChannelStore = defineStore('channel', () => {
@@ -107,10 +127,18 @@ export const useChannelStore = defineStore('channel', () => {
     return await electron.ipcRenderer.invoke(IPC_CHANNELS.FILE_DELETE, { channelId: id, filePath });
   }
 
-  async function getChannelInfo(id: string): Promise<ChannelInfo | null> {
+  async function getChannelInfo(id: string, limit?: number): Promise<ChannelInfo | null> {
     const electron = getElectron();
     if (!electron) return null;
-    return await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_INFO, { id });
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_INFO, { id, limit });
+    return (result as ChannelInfo) ?? null;
+  }
+
+  // Opens the local folder or the local channel storage in the file manager.
+  async function openChannelFolder(id: string, target: 'local' | 'storage') {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    return await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_OPEN_FOLDER, { id, target });
   }
 
   function listenStatus() {
@@ -140,6 +168,7 @@ export const useChannelStore = defineStore('channel', () => {
     renameFile,
     deleteFile,
     getChannelInfo,
+    openChannelFolder,
     listenStatus,
   };
 });

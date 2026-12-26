@@ -20,6 +20,7 @@ try {
     CHANNEL_CLEAR: 'channel:clear',
     CHANNEL_ADD_FILE: 'channel:addFile',
     CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
+    CHANNEL_OPEN_FOLDER: 'channel:openFolder',
     PEER_LIST: 'peer:list',
     PEER_CONNECTED: 'peer:connected',
     PEER_DISCONNECTED: 'peer:disconnected',

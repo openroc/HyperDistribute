@@ -14,6 +14,11 @@ const chokidar = require('chokidar');
 const { CHANNEL_ROLE, CHANNEL_STATUS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
 
+// How many entries of a listing (local folder or drive) are returned by
+// default, and the upper bound the UI may ask for.
+const DEFAULT_FILE_LIST_LIMIT = 100;
+const MAX_FILE_LIST_LIMIT = 1000;
+
 // Folder size is measured asynchronously. The status poll runs every 5 seconds
 // and a synchronous recursive scan blocks the event loop on large folders.
 async function getFolderSize(folder) {
@@ -252,6 +257,20 @@ class ChannelService extends EventEmitter {
     }
     this._refreshFolderSize(channelId, folder);
     return 0;
+  }
+
+  // Measures the folder size right away and refreshes the cache with the
+  // result. The info dialog needs a correct value immediately - the cached
+  // one is 0 as long as the background measurement did not run yet.
+  async _measureFolderSize(channelId, folder) {
+    if (!folder) return 0;
+    try {
+      const size = await getFolderSize(folder);
+      this.sizeCache.set(channelId, { size, timestamp: Date.now() });
+      return size;
+    } catch (_) {
+      return this._getCachedFolderSize(channelId, folder);
+    }
   }
 
   _refreshFolderSize(channelId, folder) {
@@ -973,10 +992,25 @@ class ChannelService extends EventEmitter {
     return this._getStatusSnapshot();
   }
 
-  async getChannelInfo(id) {
+  // Full information about one channel for the "Channel Info" dialog.
+  //
+  // The dialog shows two different things and must never mix them up:
+  //   - the *local folder* of this device (the files the user can rename and
+  //     delete - it is listed recursively and contains directories as well)
+  //   - the *drive* of the channel (the content that is actually shared with
+  //     the other peers - also listed recursively by hyperdrive)
+  // Both listings are capped; the totals are always the real ones.
+  async getChannelInfo(id, options = {}) {
     if (!this.instances.has(id)) return null;
     const inst = this.instances.get(id);
-    const listing = await this._listChannelFiles(id);
+    const limit = this._normalizeListLimit(options && options.limit);
+    // The drive listing has to come first: it knows the names of *all* shared
+    // entries, so the local files can be marked as shared even when the
+    // listing that is shown to the user is truncated.
+    const driveListing = await this._listDriveEntries(id, limit);
+    const listing = await this._listChannelFiles(id, limit, driveListing);
+    const size = inst.localDataFolder ? await this._measureFolderSize(id, inst.localDataFolder) : 0;
+    const time = inst.startTime ? Math.floor((Date.now() - inst.startTime) / 1000 / 60) : 0;
     return {
       id: inst.id,
       name: inst.name,
@@ -984,13 +1018,26 @@ class ChannelService extends EventEmitter {
       status: inst.status,
       storage: inst.storage,
       localDataFolder: inst.localDataFolder,
+      size,
+      time,
+      // The UI uses this to tell "stopped" apart from "running without peers".
+      running: inst.status === CHANNEL_STATUS.RUNNING,
       version: inst.drive ? inst.drive.version : 0,
       peers: inst.swarm && inst.swarm.peers ? inst.swarm.peers.size : 0,
       files: listing.files,
       fileCount: listing.total,
       fileCountTruncated: listing.truncated,
-      driveFileCount: listing.driveFileCount,
+      // null = the drive is not available (channel stopped) -> nothing to show.
+      driveFileCount: driveListing.total,
+      driveFileCountTruncated: driveListing.truncated,
+      driveFiles: driveListing.files,
     };
+  }
+
+  _normalizeListLimit(limit) {
+    const parsed = parseInt(limit, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_FILE_LIST_LIMIT;
+    return Math.min(parsed, MAX_FILE_LIST_LIMIT);
   }
 
   // Lists the content of a channel.
@@ -1000,11 +1047,18 @@ class ChannelService extends EventEmitter {
   // are reported so the UI never presents a local directory listing as if it
   // were the drive content, and the total count always matches the number of
   // listed entries (the listing itself is capped).
-  async _listChannelFiles(channelId) {
+  //
+  // `driveListing` carries the names of *every* shared entry, so a file can be
+  // marked as shared even if it is not part of the (truncated) listing that is
+  // shown to the user.
+  async _listChannelFiles(channelId, limit = DEFAULT_FILE_LIST_LIMIT, driveListing = null) {
     const inst = this.instances.get(channelId);
     if (!inst) {
       return { files: [], total: 0, truncated: false, driveFileCount: null };
     }
+
+    const sharedNames = driveListing && driveListing.names ? driveListing.names : null;
+    const sharedDirs = driveListing && driveListing.dirNames ? driveListing.dirNames : null;
 
     const files = [];
     if (inst.localDataFolder && fs.existsSync(inst.localDataFolder)) {
@@ -1021,10 +1075,20 @@ class ChannelService extends EventEmitter {
             const stat = fs.statSync(fullPath);
             const relativePath = basePath ? basePath + '/' + name : name;
             if (stat.isDirectory()) {
-              files.push({ name: relativePath + '/', size: 0, isDir: true });
+              files.push({
+                name: relativePath + '/',
+                size: 0,
+                isDir: true,
+                shared: this._isSharedEntry(relativePath, true, sharedNames, sharedDirs),
+              });
               collectFiles(fullPath, relativePath);
             } else if (stat.isFile()) {
-              files.push({ name: relativePath, size: stat.size, isDir: false });
+              files.push({
+                name: relativePath,
+                size: stat.size,
+                isDir: false,
+                shared: this._isSharedEntry(relativePath, false, sharedNames, sharedDirs),
+              });
             }
           } catch (_) { }
         }
@@ -1033,49 +1097,94 @@ class ChannelService extends EventEmitter {
     }
 
     const total = files.length;
-    const MAX_LISTED = 100;
-    const listed = files.slice(0, MAX_LISTED);
-
-    // Number of entries in the drive (the authoritative channel content).
-    let driveFileCount = null;
-    if (inst.drive) {
-      try {
-        let count = 0;
-        for await (const entry of inst.drive.list('/')) {
-          if (entry && entry.key) count++;
-        }
-        driveFileCount = count;
-      } catch (_) {
-        driveFileCount = null;
-      }
-    }
+    const maxListed = this._normalizeListLimit(limit);
+    const listed = files.slice(0, maxListed);
 
     return {
       files: listed,
       total,
       truncated: total > listed.length,
-      driveFileCount,
     };
   }
 
-  // Number of entries currently stored in the drive of a channel.
-  async _countDriveFiles(channelId) {
-    const inst = this.instances.get(channelId);
-    if (!inst || !inst.drive) return null;
-    try {
-      let count = 0;
-      for await (const entry of inst.drive.list('/')) {
-        if (entry && entry.key) count++;
-      }
-      return count;
-    } catch (_) {
-      return null;
+  // Is a local entry part of the shared channel content?
+  // A file is shared when the drive contains an entry with the same name, a
+  // directory is shared when the drive contains any entry below it.
+  _isSharedEntry(relativePath, isDir, sharedNames, sharedDirs) {
+    if (!sharedNames && !sharedDirs) return false;
+    const normalized = String(relativePath).replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!normalized) return false;
+    if (isDir) {
+      return sharedDirs ? sharedDirs.has(normalized) : false;
     }
+    return sharedNames ? sharedNames.has(normalized) : false;
+  }
+
+  // Lists the entries of the drive of a channel - that is the content that is
+  // shared with the other peers. `total` is null when the drive is not
+  // available (the channel is stopped), because then nothing can be said
+  // about the content.
+  //
+  // Besides the (capped) listing it also returns the names of *all* entries
+  // and of all directories that contain them. They are used to tell a shared
+  // file from a local-only one - that decision must not depend on the listing
+  // that is shown to the user, because that listing can be truncated.
+  async _listDriveEntries(channelId, limit = DEFAULT_FILE_LIST_LIMIT) {
+    const inst = this.instances.get(channelId);
+    if (!inst || !inst.drive) {
+      return { files: [], total: null, truncated: false, names: new Set(), dirNames: new Set() };
+    }
+
+    const files = [];
+    const names = new Set();
+    const dirNames = new Set();
+    let total = 0;
+    try {
+      for await (const entry of inst.drive.list('/')) {
+        if (!entry || !entry.key) continue;
+        total++;
+        // The keys of the drive start with a slash - the local listing is
+        // relative, so the slash is removed to make both comparable.
+        const name = String(entry.key).replace(/^\/+/, '').replace(/\/+$/, '');
+        if (!name) continue;
+        names.add(name);
+        // Every directory on the way down is shared as well.
+        const parts = name.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          dirNames.add(parts.slice(0, i).join('/'));
+        }
+        if (files.length < this._normalizeListLimit(limit)) {
+          const blob = entry.value ? entry.value.blob : null;
+          files.push({
+            name,
+            size: blob && typeof blob.byteLength === 'number' ? blob.byteLength : null,
+            isDir: !blob,
+          });
+        }
+      }
+    } catch (_) {
+      return { files, total: null, truncated: false, names, dirNames };
+    }
+
+    return {
+      files,
+      total,
+      truncated: total > files.length,
+      names,
+      dirNames,
+    };
   }
 
   getLocalPath(id) {
     if (!this.instances.has(id)) return null;
     return this.instances.get(id).localDataFolder;
+  }
+
+  // The folder that holds the local copy of the channel data (the corestore
+  // storage of this device). It is not the shared content of the channel.
+  getStoragePath(id) {
+    if (!this.instances.has(id)) return null;
+    return this.instances.get(id).storage;
   }
 
   async addFile(id, fileName, content) {
