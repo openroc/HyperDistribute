@@ -53,6 +53,9 @@ export interface ChannelInfo {
   // True while the channel is running - a stopped channel has no drive, so
   // version and peers are unknown instead of zero.
   running?: boolean;
+  // True when the drive exists but could not be read completely. The ownership
+  // of the local files cannot be shown in that case.
+  driveScanFailed?: boolean;
 }
 
 export const useChannelStore = defineStore('channel', () => {

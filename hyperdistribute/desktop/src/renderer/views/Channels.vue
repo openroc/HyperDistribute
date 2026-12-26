@@ -217,7 +217,7 @@
                 <span class="text-muted small">
                   {{ channelInfoData.driveFileCount !== null && channelInfoData.driveFileCount !== undefined
                       ? `${channelInfoData.driveFileCount} entries`
-                      : 'drive not available' }}
+                      : (channelInfoData.driveScanFailed ? 'could not be read' : 'drive not available') }}
                 </span>
               </div>
               <ul v-if="channelInfoData.driveFiles && channelInfoData.driveFiles.length" class="list-group mb-1" style="max-height:180px;overflow-y:auto">
@@ -228,9 +228,11 @@
                 </li>
               </ul>
               <p v-else class="text-muted small mb-1">
-                {{ channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
-                    ? 'The drive is only available while the channel is running.'
-                    : 'The channel drive is empty.' }}
+                {{ channelInfoData.driveScanFailed
+                    ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
+                    : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
+                        ? 'The drive is only available while the channel is running.'
+                        : 'The channel drive is empty.') }}
               </p>
               <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-1">
                 Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} of {{ channelInfoData.driveFileCount }} entries.
@@ -263,8 +265,9 @@
                   <template v-else>
                     <div class="me-2 text-break">
                       {{ file.name }}{{ file.isDir ? '/' : '' }}
-                      <span v-if="isSharedFile(file)" class="badge bg-info ms-1" title="Part of the shared channel content">shared</span>
-                      <span v-else class="badge bg-secondary ms-1" title="Only on this device">local</span>
+                      <span v-if="shareState(file) === 'shared'" class="badge bg-info ms-1" title="Part of the shared channel content">shared</span>
+                      <span v-else-if="shareState(file) === 'local'" class="badge bg-secondary ms-1" title="Only on this device">local</span>
+                      <span v-else class="badge bg-light text-muted border ms-1" title="The channel is stopped - it cannot be told whether this file belongs to the channel">unknown</span>
                       <span v-if="!file.isDir" class="text-muted small ms-1">{{ formatBytes(file.size) }}</span>
                     </div>
                     <div class="btn-group btn-group-sm">
@@ -572,22 +575,36 @@ function normalizeEntryName(name: string) {
   return withoutSlash.endsWith('/') ? withoutSlash.slice(0, -1) : withoutSlash;
 }
 
+// Is the drive of the channel available? If the channel is stopped there is
+// no drive, and then it simply cannot be told which files belong to the
+// channel - the UI must not claim that they are local only.
+function isDriveAvailable(): boolean {
+  const count = channelInfoData.value?.driveFileCount;
+  return count !== null && count !== undefined;
+}
+
 // A local file is "shared" when the channel drive contains an entry with the
 // same name. A directory is shared when the drive contains entries below it.
-function isSharedFile(file: { name: string, isDir?: boolean, shared?: boolean }): boolean {
-  const name = normalizeEntryName(file.name);
+// The result is 'unknown' when the drive is not available.
+function shareState(file: { name: string, isDir?: boolean, shared?: boolean }): 'shared' | 'local' | 'unknown' {
   // The backend marks every local file as shared or local - it knows the
   // names of all shared entries, even the ones that are not part of the
   // (truncated) listing that is shown here.
-  if (typeof file.shared === 'boolean') return file.shared;
-  if (sharedNames.value.has(name)) return true;
+  if (typeof file.shared === 'boolean') return file.shared ? 'shared' : 'local';
+  if (!isDriveAvailable()) return 'unknown';
+  const name = normalizeEntryName(file.name);
+  if (sharedNames.value.has(name)) return 'shared';
   if (file.isDir || file.name.endsWith('/')) {
     const prefix = name + '/';
     for (const entry of channelInfoData.value?.driveFiles ?? []) {
-      if (normalizeEntryName(entry.name).startsWith(prefix)) return true;
+      if (normalizeEntryName(entry.name).startsWith(prefix)) return 'shared';
     }
   }
-  return false;
+  return 'local';
+}
+
+function isSharedFile(file: { name: string, isDir?: boolean, shared?: boolean }): boolean {
+  return shareState(file) === 'shared';
 }
 
 // A reader must not rename a file that belongs to the channel: the next sync

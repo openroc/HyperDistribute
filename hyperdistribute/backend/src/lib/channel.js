@@ -87,6 +87,10 @@ class ChannelService extends EventEmitter {
     this.autoSyncWatches = new Map();
     this.statusTimer = null;
     this.sizeCache = new Map(); // { channelId: { size, timestamp } }
+    // The scan of the drive is expensive for large channels and the dialog
+    // refreshes itself every few seconds. The result is therefore cached and
+    // only rescanned when the drive version changes.
+    this.driveScanCache = new Map(); // { channelId: { version, scan } }
     this.sizeRefreshInFlight = new Set();
     this.SIZE_CACHE_TTL = 15000; // 15 seconds TTL - reduced from 5s
     this.lastStatusData = null; // For dirty-flag comparison
@@ -510,6 +514,9 @@ class ChannelService extends EventEmitter {
     }
 
     inst.status = CHANNEL_STATUS.STARTING;
+    // The drive of the previous run is gone - the cached scan must not be
+    // reused for the new one.
+    this.driveScanCache.delete(id);
 
     try {
       if (inst.role === CHANNEL_ROLE.READER) {
@@ -680,6 +687,8 @@ class ChannelService extends EventEmitter {
     }
 
     await this._stopChannelSafely(id);
+    // The drive is gone - the cached scan of it is worthless now.
+    this.driveScanCache.delete(id);
     // Clear wasRunning in config
     if (this.cfg.channels[id]) {
       this.cfg.channels[id].wasRunning = false;
@@ -1031,6 +1040,8 @@ class ChannelService extends EventEmitter {
       driveFileCount: driveListing.total,
       driveFileCountTruncated: driveListing.truncated,
       driveFiles: driveListing.files,
+      // The drive exists but could not be read completely.
+      driveScanFailed: !!driveListing.failed,
     };
   }
 
@@ -1110,8 +1121,11 @@ class ChannelService extends EventEmitter {
   // Is a local entry part of the shared channel content?
   // A file is shared when the drive contains an entry with the same name, a
   // directory is shared when the drive contains any entry below it.
+  // undefined means "cannot be told" - that is the case when the drive is not
+  // available (the channel is stopped). The UI shows no badge in that case
+  // instead of claiming that the file is local only.
   _isSharedEntry(relativePath, isDir, sharedNames, sharedDirs) {
-    if (!sharedNames && !sharedDirs) return false;
+    if (!sharedNames && !sharedDirs) return undefined;
     const normalized = String(relativePath).replace(/^\/+/, '').replace(/\/+$/, '');
     if (!normalized) return false;
     if (isDir) {
@@ -1132,15 +1146,51 @@ class ChannelService extends EventEmitter {
   async _listDriveEntries(channelId, limit = DEFAULT_FILE_LIST_LIMIT) {
     const inst = this.instances.get(channelId);
     if (!inst || !inst.drive) {
-      return { files: [], total: null, truncated: false, names: new Set(), dirNames: new Set() };
+      return { files: [], total: null, truncated: false, names: null, dirNames: null, failed: false };
     }
 
+    // The scan walks the whole drive, so it is only repeated when the drive
+    // version changed. The dialog polls every few seconds and an unchanged
+    // channel must not cost a full scan every time.
+    // A failed scan is never cached - the next poll tries again.
+    const version = typeof inst.drive.version === 'number' ? inst.drive.version : null;
+    const cached = version === null ? null : this.driveScanCache.get(channelId);
+    let scan = cached && cached.version === version ? cached.scan : null;
+    if (!scan) {
+      scan = await this._scanDrive(inst.drive);
+      if (scan.failed) {
+        this.driveScanCache.delete(channelId);
+      } else {
+        this.driveScanCache.set(channelId, { version, scan });
+      }
+    }
+
+    const maxListed = this._normalizeListLimit(limit);
+    const files = scan.files.slice(0, maxListed);
+
+    return {
+      files,
+      total: scan.total,
+      truncated: scan.total === null ? false : scan.total > files.length,
+      names: scan.names,
+      dirNames: scan.dirNames,
+      failed: !!scan.failed,
+    };
+  }
+
+  // Reads every entry of a drive once.
+  //
+  // If the drive cannot be read completely the partial result is worthless:
+  // a file that was not seen yet would be reported as "local only" even when it
+  // is shared. A failed scan therefore returns no names at all - the UI then
+  // shows "unknown" instead of a wrong ownership.
+  async _scanDrive(drive) {
     const files = [];
     const names = new Set();
     const dirNames = new Set();
     let total = 0;
     try {
-      for await (const entry of inst.drive.list('/')) {
+      for await (const entry of drive.list('/')) {
         if (!entry || !entry.key) continue;
         total++;
         // The keys of the drive start with a slash - the local listing is
@@ -1153,26 +1203,17 @@ class ChannelService extends EventEmitter {
         for (let i = 1; i < parts.length; i++) {
           dirNames.add(parts.slice(0, i).join('/'));
         }
-        if (files.length < this._normalizeListLimit(limit)) {
-          const blob = entry.value ? entry.value.blob : null;
-          files.push({
-            name,
-            size: blob && typeof blob.byteLength === 'number' ? blob.byteLength : null,
-            isDir: !blob,
-          });
-        }
+        const blob = entry.value ? entry.value.blob : null;
+        files.push({
+          name,
+          size: blob && typeof blob.byteLength === 'number' ? blob.byteLength : null,
+          isDir: !blob,
+        });
       }
     } catch (_) {
-      return { files, total: null, truncated: false, names, dirNames };
+      return { files: [], total: null, names: null, dirNames: null, failed: true };
     }
-
-    return {
-      files,
-      total,
-      truncated: total > files.length,
-      names,
-      dirNames,
-    };
+    return { files, total, names, dirNames, failed: false };
   }
 
   getLocalPath(id) {
