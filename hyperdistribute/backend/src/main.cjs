@@ -21,6 +21,10 @@ program
 
 let log = console.log;
 
+// The screen of the TUI. It is needed to give the terminal back when
+// the TUI is left.
+let activeScreen = null;
+
 // Splits a command line into its parts. A part in double quotes keeps its
 // spaces, so a path like "C:\My Channels\Data" survives the split.
 function splitCommand(text) {
@@ -32,7 +36,7 @@ function splitCommand(text) {
       quoted = !quoted;
       continue;
     }
-    if (char === ' ' && !quoted) {
+    if ((char === ' ' || char === '\t') && !quoted) {
       if (current) {
         parts.push(current);
         current = '';
@@ -47,22 +51,43 @@ function splitCommand(text) {
 
 async function startScreen(channelService) {
   const screen = new MainScreen();
+  activeScreen = screen;
   screen.render();
   log = screen.log.bind(screen);
   channelService.setLogger(log);
 
-  screen.on('command', async (text) => {
-    log(`> ${text}`);
+  // The commands run one after the other: a command that is still running
+  // must not be interrupted by the next one.
+  let pending = Promise.resolve();
+  screen.on('command', (text) => {
     const parts = splitCommand(text);
     const cmd = parts[0];
-
-    // A failing command must not take the whole TUI down: the error is
-    // reported and the screen stays alive.
-    try {
-      await runTuiCommand(channelService, parts);
-    } catch (err) {
-      log(`Command "${cmd}" failed: ${err && err.message ? err.message : err}`);
+    // The exit does not wait for a command that is still running and it
+    // does not wait for an open question - Ctrl-C has to leave the TUI at
+    // any moment.
+    if (cmd === 'exit' || cmd === 'quit' || cmd === 'q') {
+      runExit(channelService);
+      return;
     }
+    pending = pending.then(async () => {
+      try {
+        log(`> ${text}`);
+        await runTuiCommand(
+          channelService,
+          parts,
+          (message, fallback) => screen.askYesNo(message, fallback),
+        );
+      } catch (err) {
+        log(`Command "${cmd}" failed: ${err && err.message ? err.message : err}`);
+      }
+      // The table shows the channels as they are now - a command that
+      // changed them must not wait for the next broadcast.
+      try {
+        screen.updateDriveStatus(channelService.getStatusSnapshot());
+      } catch (err) {
+        // A broken snapshot must not take the TUI down.
+      }
+    });
   });
 
   channelService.on('status', (data) => {
@@ -74,31 +99,32 @@ async function startScreen(channelService) {
   // are no channels".
   screen.updateDriveStatus(channelService.getStatusSnapshot());
 
-  channelService.on('leave:confirm', (data) => {
-    screen.question(
-      `Leave channel "${data.name}"?\n` +
-      `  Storage: ${data.storage}\n` +
-      `  Local: ${data.localDataFolder}\n\n` +
-      `Clear (1) storage only, (2) local only, (3) both, (4) neither?`,
-      async (err, answer) => {
-        try {
-          // The channel has to be stopped first: the storage is locked while the
-          // channel is running, and the local folder is watched by the writer.
-          await channelService.stopChannel(data.id);
-
-          if (answer === '1') await channelService.clearChannelData(data.id, 'storage');
-          else if (answer === '2') await channelService.clearChannelData(data.id, 'local');
-          else if (answer === '3') await channelService.clearChannelData(data.id, 'all');
-
-          log(`Left channel "${data.name}".`);
-        } catch (err) {
-          log(`Leaving the channel failed: ${err && err.message ? err.message : err}`);
-        }
-      }
-    );
-  });
-
   for (const line of COMMAND_HELP) log(line);
+}
+
+// Leaves the TUI.
+//
+// The exit does not wait for a command that is still running and it does not
+// wait for an open question - Ctrl-C has to leave the TUI at any moment. The
+// service is closed with a timeout: a channel that cannot be closed cleanly
+// must not keep the process alive.
+async function runExit(channelService) {
+  log('Exiting...');
+  // The terminal must be given back the way it was found - without the
+  // destroy it stays in the alternate screen.
+  if (activeScreen && typeof activeScreen.destroy === 'function') {
+    activeScreen.destroy();
+    activeScreen = null;
+  }
+  try {
+    await Promise.race([
+      channelService.close(),
+      new Promise((resolve) => { setTimeout(resolve, 2000); }),
+    ]);
+  } catch (err) {
+    // A channel that cannot be closed cleanly must not keep the process alive.
+  }
+  process.exit(0);
 }
 
 // The commands of the TUI. They are the same ones the desktop application
@@ -110,7 +136,7 @@ const COMMAND_HELP = [
   '  start <id>                               start a channel',
   '  stop <id>                                stop a channel',
   '  delete <id>                              delete a channel',
-  '  leave <id>                               leave a channel',
+  '  leave <id>                               leave a channel (the local copy is kept)',
   '  list                                     list the channels',
   '  info <id> [--filter <text>]              show everything about a channel',
   '  set-desc <id> [text]                     set the description of a channel',
@@ -122,8 +148,22 @@ const COMMAND_HELP = [
   '  set-data-path <path>                     set the data directory',
   '  about                                    show the version and the runtime',
   '  help                                     show this list',
-  '  exit                                     leave the TUI',
+  '  exit (or quit)                           leave the TUI',
+  '  One word after the name is the folder, more words are the description.',
+  '  A folder with a space in its name needs the option --folder "path".',
 ];
+
+// The named options of the commands.
+//
+// Every option that takes a value is in this list. An option that is not
+// in the list is a flag - it has no value.
+const NAMED_OPTIONS = {
+  '--desc': 'description',
+  '--description': 'description',
+  '--folder': 'folder',
+  '--path': 'folder',
+  '--filter': 'filter',
+};
 
 // Splits the arguments of a command into the named options and the rest.
 //
@@ -131,27 +171,46 @@ const COMMAND_HELP = [
 // unambiguous:
 //   create "My Channel" --folder "C:\Data" --desc "the weekly report"
 // Everything that is not a named option stays in the order it was typed in.
+//
+// An option never takes another option as its value - "--desc --folder X"
+// is a description of "--folder" and a folder of "X", not a description of
+// "--folder". The form "--desc=value" is understood as well.
 function parseCommandArgs(parts) {
   const options = {};
   const positional = [];
   const list = Array.isArray(parts) ? parts : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
-    if (token === '--desc' || token === '--description') {
-      options.description = list[i + 1] === undefined ? '' : list[i + 1];
+    if (typeof token !== 'string') {
+      positional.push(token);
+      continue;
+    }
+
+    // The form "--name=value".
+    if (token.startsWith('--')) {
+      const equal = token.indexOf('=');
+      if (equal > 2) {
+        const name = token.slice(0, equal);
+        const key = NAMED_OPTIONS[name];
+        options[key || name.slice(2)] = key ? token.slice(equal + 1) : true;
+        continue;
+      }
+    }
+
+    const key = NAMED_OPTIONS[token];
+    if (key) {
+      const next = list[i + 1];
+      if (next === undefined || (typeof next === 'string' && next.startsWith('--'))) {
+        // The option has no value - the next token belongs to another
+        // option and must not be swallowed.
+        options[key] = '';
+        continue;
+      }
+      options[key] = next;
       i += 1;
       continue;
     }
-    if (token === '--folder' || token === '--path') {
-      options.folder = list[i + 1] === undefined ? '' : list[i + 1];
-      i += 1;
-      continue;
-    }
-    if (token === '--filter') {
-      options.filter = list[i + 1] === undefined ? '' : list[i + 1];
-      i += 1;
-      continue;
-    }
+
     if (token.startsWith('--')) {
       options[token.slice(2)] = true;
       continue;
@@ -159,6 +218,35 @@ function parseCommandArgs(parts) {
     positional.push(token);
   }
   return { options, positional };
+}
+
+// The folder and the description of a command.
+//
+// The rule is the same for every command and it is written down in the
+// help:
+//   - the folder is the named option "--folder"
+//   - exactly one word after the name is the folder (that is the way the
+//     commands have always worked)
+//   - more than one word after the name is the description - a folder with
+//     a space in its name has to be given with "--folder"
+function splitNameFolderDescription(positional, options) {
+  const rest = positional.slice(1);
+  const namedFolder = options.folder !== undefined ? options.folder : undefined;
+  const namedDescription = options.description !== undefined ? options.description : undefined;
+
+  let folder;
+  let description;
+  if (namedFolder !== undefined) {
+    folder = namedFolder;
+    description = namedDescription !== undefined ? namedDescription : rest.join(' ');
+  } else if (rest.length === 1) {
+    folder = rest[0];
+    description = namedDescription !== undefined ? namedDescription : '';
+  } else {
+    folder = undefined;
+    description = namedDescription !== undefined ? namedDescription : rest.join(' ');
+  }
+  return { folder, description };
 }
 
 // Opens a folder in the file manager of the system.
@@ -187,7 +275,11 @@ function openFolderInFileManager(folder) {
 }
 
 // Runs one command of the TUI.
-async function runTuiCommand(channelService, parts) {
+async function runTuiCommand(channelService, parts, ask) {
+  // The confirmation of the user. A command that destroys something must
+  // not do it without an answer - and without the question the answer
+  // is always the safe one.
+  const askUser = typeof ask === 'function' ? ask : null;
   const cmd = parts[0];
   const { options, positional } = parseCommandArgs(parts.slice(1));
 
@@ -202,10 +294,7 @@ async function runTuiCommand(channelService, parts) {
         log('Usage: create <name> [folder] [--desc <text>]');
         break;
       }
-      const folder = options.folder !== undefined ? options.folder : positional[1];
-      const description = options.description !== undefined
-        ? options.description
-        : positional.slice(2).join(' ');
+      const { folder, description } = splitNameFolderDescription(positional, options);
       const result = await channelService.createChannel(name, folder || undefined, description || undefined);
       if (!result || result.ok !== true) {
         log(`Could not create the channel: ${result && result.error ? result.error : 'unknown error'}`);
@@ -220,10 +309,7 @@ async function runTuiCommand(channelService, parts) {
         log('Usage: join <id> [folder] [--desc <text>]');
         break;
       }
-      const folder = options.folder !== undefined ? options.folder : positional[1];
-      const description = options.description !== undefined
-        ? options.description
-        : positional.slice(2).join(' ');
+      const { folder, description } = splitNameFolderDescription(positional, options);
       const joined = await channelService.joinChannel(id, folder || undefined, description || undefined);
       if (!joined) {
         log(`Could not join the channel "${id}".`);
@@ -232,18 +318,120 @@ async function runTuiCommand(channelService, parts) {
       }
       break;
     }
-    case 'leave':
-      await channelService.leaveChannel(positional[0]);
+    case 'start': {
+      const id = positional[0];
+      if (!id) {
+        log('Usage: start <id>');
+        break;
+      }
+      const info = await channelService.getChannelInfo(id, {});
+      if (!info) {
+        log(`The channel "${id}" does not exist.`);
+        break;
+      }
+      await channelService.startChannel(id);
+      log(`Started the channel "${info.name || id}".`);
       break;
-    case 'start':
-      await channelService.startChannel(positional[0]);
+    }
+    case 'stop': {
+      const id = positional[0];
+      if (!id) {
+        log('Usage: stop <id>');
+        break;
+      }
+      const info = await channelService.getChannelInfo(id, {});
+      if (!info) {
+        log(`The channel "${id}" does not exist.`);
+        break;
+      }
+      await channelService.stopChannel(id);
+      log(`Stopped the channel "${info.name || id}".`);
       break;
-    case 'stop':
-      await channelService.stopChannel(positional[0]);
+    }
+    case 'delete': {
+      const id = positional[0];
+      if (!id) {
+        log('Usage: delete <id>');
+        break;
+      }
+      const info = await channelService.getChannelInfo(id, {});
+      if (!info) {
+        log(`The channel "${id}" does not exist.`);
+        break;
+      }
+      const name = info.name || id;
+      // A deleted channel is gone for good - the user has to say so. The
+      // answer that is given without a question is never the one that
+      // destroys something.
+      if (askUser) {
+        const go = await askUser(
+          `Delete the channel "${name}" (${id})?\n`
+          + '  The channel and its local copy are deleted from this device.',
+          false,
+        );
+        if (!go) {
+          log('The channel was not deleted.');
+          break;
+        }
+      }
+      await channelService.deleteChannel(id);
+      log(`Deleted the channel "${name}".`);
       break;
-    case 'delete':
-      await channelService.deleteChannel(positional[0]);
+    }
+    case 'leave': {
+      const id = positional[0];
+      if (!id) {
+        log('Usage: leave <id>');
+        break;
+      }
+
+      let info = null;
+      try {
+        info = await channelService.getChannelInfo(id, {});
+      } catch (err) {
+        info = null;
+      }
+      if (!info) {
+        log(`The channel "${id}" does not exist.`);
+        break;
+      }
+      if (info.role !== 'reader') {
+        log('Only a reader can leave a channel.');
+        break;
+      }
+
+      const name = info.name || id;
+      if (askUser) {
+        const go = await askUser(
+          `Leave the channel "${name}" (${id})?\n`
+          + '  The channel is stopped and removed from this device.',
+          false,
+        );
+        if (!go) {
+          log('The channel was not left.');
+          break;
+        }
+      }
+
+      // The local copy is only deleted when the user says so - and never
+      // when there is nobody who could answer.
+      let deleteLocalData = false;
+      if (askUser) {
+        deleteLocalData = await askUser(
+          `Delete the local copy of the channel "${name}" on this device?\n`
+          + '  The local folder and the channel storage of this device are deleted.',
+          false,
+        );
+      }
+
+      const result = await channelService.leaveChannelNow(id, deleteLocalData);
+      if (!result || result.ok !== true) {
+        log(`Could not leave the channel: ${result && result.error ? result.error : 'unknown error'}`);
+      } else {
+        log(`Left the channel "${name}"${deleteLocalData ? ' and deleted its local copy' : ''}.`);
+      }
       break;
+    }
     case 'list': {
       const channels = channelService.getStatusSnapshot();
       if (!channels.length) {
@@ -315,7 +503,7 @@ async function runTuiCommand(channelService, parts) {
         break;
       }
       const fileName = path.basename(absolute);
-      const added = await channelService.addFile(id, fileName, fs.readFileSync(absolute));
+      const added = await channelService.addFile(id, fileName, await fs.promises.readFile(absolute));
       log(added
         ? `Added "${fileName}" to the channel.`
         : `Could not add "${fileName}" to the channel.`);
@@ -359,13 +547,23 @@ async function runTuiCommand(channelService, parts) {
     case 'about':
       for (const line of formatRuntimeInfo(channelService.getRuntimeInfo())) log(line);
       break;
-    case 'set-data-path':
-      channelService.setDataPath(positional[0]);
+    case 'set-data-path': {
+      const target = positional[0];
+      if (!target) {
+        log('Usage: set-data-path <path>');
+        break;
+      }
+      const ok = channelService.setDataPath(target);
+      log(ok
+        ? `The data directory is now: ${target}`
+        : `The data directory could not be set: ${target}`);
       break;
+    }
     case 'exit':
-      log('Exiting...');
-      await channelService.close();
-      process.exit(0);
+    case 'quit':
+    case 'q':
+      // The exit does not wait for a command that is still running.
+      await runExit(channelService);
       break;
     default:
       log(`Unknown command: ${cmd}`);
@@ -417,7 +615,16 @@ async function main() {
   } else if (args.deleteChannel) {
     await channelService.deleteChannel(args.deleteChannel);
   } else if (args.leaveChannel) {
-    await channelService.leaveChannel(args.leaveChannel);
+    // The channel is left for good - the local copy of the content is kept,
+    // the same way the desktop application does it.
+    const left = await channelService.leaveChannelNow(args.leaveChannel, false);
+    if (!left || left.ok !== true) {
+      console.error(left && left.error
+        ? left.error
+        : `Could not leave the channel "${args.leaveChannel}".`);
+      await channelService.close();
+      process.exit(1);
+    }
   } else if (args.startChannel) {
     // A started channel keeps running in the foreground until the process is
     // stopped (Ctrl+C).
@@ -453,4 +660,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { splitCommand, parseCommandArgs, openFolderInFileManager };
+module.exports = { splitCommand, parseCommandArgs, openFolderInFileManager, runTuiCommand, COMMAND_HELP };

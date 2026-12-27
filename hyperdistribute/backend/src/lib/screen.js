@@ -24,6 +24,16 @@ const COLUMN_WIDTHS = [20, 7, 9, 9, 6, 6, 8, 44];
 // that is readable, no matter how the widths are chosen.
 const MIN_COLUMN_WIDTHS = [12, 6, 6, 8, 4, 5, 7, 10];
 
+
+// The smallest height of the table. The list of the table needs four rows
+// (a border, the header, a row and a border) - with less its height would
+// be negative.
+const MIN_TABLE_HEIGHT = 5;
+
+// The smallest height of the log panel. Three rows are the least that can
+// show something.
+const MIN_LOG_HEIGHT = 3;
+
 // The value that is shown when there is nothing to show. The desktop
 // application uses the same sign for the version and for the peers of a
 // channel that is not running.
@@ -273,7 +283,7 @@ function formatChannelInfo(info, filter) {
   }
   for (const entry of localFiles) lines.push(formatFileEntry(entry, true));
   if (info.fileCountTruncated) {
-    lines.push('  ... only the first ' + localFiles.length + ' of ' + (info.fileCount || 0) + ' entries are shown');
+    lines.push('  ... only the first ' + allLocalFiles.length + ' of ' + (info.fileCount || 0) + ' entries are shown');
   }
   if (!localFiles.length) {
     lines.push(needle ? '  (no entry matches the filter)' : '  (the local folder is empty)');
@@ -296,7 +306,7 @@ function formatChannelInfo(info, filter) {
     }
     for (const entry of driveFiles) lines.push(formatFileEntry(entry, false));
     if (info.driveFileCountTruncated) {
-      lines.push('  ... only the first ' + driveFiles.length + ' entries are shown');
+      lines.push('  ... only the first ' + allDriveFiles.length + ' entries are shown');
     }
     if (!driveFiles.length) {
       lines.push(needle ? '  (no entry matches the filter)' : '  (the channel drive is empty)');
@@ -331,6 +341,7 @@ class MainScreen extends EventEmitter {
     this.driveData = [];
     this.columnWidths = COLUMN_WIDTHS.slice();
     this.columnSpacing = 1;
+    this.questionOpen = false;
   }
 
   render() {
@@ -417,6 +428,11 @@ class MainScreen extends EventEmitter {
     this.screen.append(this.logPanel);
     this.screen.append(this.inputPanel);
 
+    // The command line must be the focused element. The element that is
+    // added to the screen first gets the focus - without this the keys go
+    // to the statistics bar and no command can be typed at all.
+    this.inputPanel.focus();
+
     // The rows of the panels depend on the height of the terminal.
     this._layout();
     this.screen.on('resize', () => {
@@ -424,20 +440,32 @@ class MainScreen extends EventEmitter {
       this.screen.render();
     });
 
-    this.inputPanel.key('enter', () => {
-      const value = this.inputPanel.getValue();
+    // The command is taken from the "submit" event of the input and not
+    // from a key listener of the program: a listener of the program would
+    // also run while a confirmation is on the screen.
+    this.inputPanel.on('submit', (value) => {
       this.inputPanel.clearValue();
-      if (value.trim()) {
-        this.emit('command', value.trim());
+      const text = String(value === null || value === undefined ? '' : value).trim();
+      if (text) {
+        this.emit('command', text);
+      }
+      // The input keeps the focus: the text box gives it up after every
+      // command, and without the focus no further command can be typed.
+      if (this.screen.focused !== this.inputPanel) {
+        this.inputPanel.focus();
       }
       this.render();
     });
 
-    this.screen.key('q', () => {
-      this.emit('command', 'exit');
-    });
-
-    this.screen.key('C-c', () => {
+    // "q" is not a key of the screen - it is a letter of the commands. The
+    // TUI is left with the command "exit" (or "quit") and with Ctrl-C,
+    // which works even while a command is being typed.
+    //
+    // The Ctrl-C is registered at the program and not at the screen: the
+    // screen only gives out its keys while it does not grab them, and the
+    // command line grabs them as long as it reads them. A listener of the
+    // screen would never hear the Ctrl-C.
+    this.screen.program.key('C-c', () => {
       this.emit('command', 'exit');
     });
 
@@ -450,39 +478,57 @@ class MainScreen extends EventEmitter {
   // input takes the last row and the rest is split between the table and the
   // log. The table gets the bigger part - the channels are what the TUI is
   // about.
+  //
+  // A terminal that is too small for everything gets the panels in the order
+  // of their importance: the channels first, the log next, the counters last.
+  // The table is only shown when it has room for its header and at least one
+  // row - with less the list of the table would have a negative height.
   _layout() {
     const height = this.screen && this.screen.height ? this.screen.height : 24;
     const width = this.screen && this.screen.width ? this.screen.width : 120;
-    const statsHeight = 3;
+    const statsHeight = height >= 10 ? 3 : 0;
     const inputHeight = 1;
     const available = Math.max(0, height - statsHeight - inputHeight);
 
-    // The table gets the bigger part - the channels are what the TUI is
-    // about. The log takes the rest, but only if it has room for three
-    // rows; otherwise it is hidden and the table takes its place.
-    //
-    // The table itself needs four rows (a border, the header, a row and a
-    // border) - with less the list of the table would have a negative
-    // height.
-    let tableHeight = Math.min(available, Math.max(4, Math.round(available * 0.7)));
-    let logHeight = available - tableHeight;
-    if (logHeight < 3) {
-      tableHeight = available;
-      logHeight = 0;
+    let tableHeight = MIN_TABLE_HEIGHT;
+    let logHeight = 0;
+    let showTable = false;
+    let showLog = false;
+
+    if (available >= MIN_TABLE_HEIGHT) {
+      // The table gets the bigger part - the channels are what the TUI is
+      // about. The log takes the rest, but only if it has room for three
+      // rows; otherwise it is hidden and the table takes its place.
+      tableHeight = Math.min(available, Math.max(MIN_TABLE_HEIGHT, Math.round(available * 0.7)));
+      logHeight = available - tableHeight;
+      if (logHeight < MIN_LOG_HEIGHT) {
+        tableHeight = available;
+        logHeight = 0;
+      }
+      showTable = true;
+      showLog = logHeight >= MIN_LOG_HEIGHT;
+    } else {
+      // Not even the table fits - the log takes the space that is left.
+      logHeight = available;
+      showLog = available > 0;
     }
 
     if (this.statsPanel) {
       this.statsPanel.top = 0;
       this.statsPanel.height = statsHeight;
+      this.statsPanel.hidden = statsHeight === 0;
     }
     if (this.drivePanel) {
       this.drivePanel.top = statsHeight;
-      this.drivePanel.height = tableHeight;
+      // The table keeps its minimum height even when it is hidden, so that
+      // the list of the table never has a negative height.
+      this.drivePanel.height = showTable ? tableHeight : MIN_TABLE_HEIGHT;
+      this.drivePanel.hidden = !showTable;
     }
     if (this.logPanel) {
-      this.logPanel.top = statsHeight + tableHeight;
+      this.logPanel.top = statsHeight + (showTable ? tableHeight : 0);
       this.logPanel.height = logHeight;
-      this.logPanel.hidden = logHeight < 3;
+      this.logPanel.hidden = !showLog;
     }
     if (this.inputPanel) {
       this.inputPanel.bottom = 0;
@@ -535,18 +581,94 @@ class MainScreen extends EventEmitter {
     this.screen.render();
   }
 
-  question(msg, callback) {
-    const questionBox = blessed.question({
-      parent: this.screen,
-      border: 'line',
-      left: 'center',
-      top: 'center',
-      width: '60%',
-      height: 7,
-      label: ' Confirm ',
-      style: { border: { fg: 'red' } },
+  // A question that only the user can answer.
+  //
+  // The keys are read on the screen and not on the input: while the
+  // question is open the command line must not get the letters of the
+  // answer. "y" means yes, "n" and Escape mean no, and the Enter key takes
+  // the default - which is "no" for everything that destroys something.
+  askYesNo(message, defaultAnswer) {
+    const fallback = defaultAnswer === true;
+    if (!this.screen) return Promise.resolve(fallback);
+    if (this.questionOpen) return Promise.resolve(fallback);
+
+    this.questionOpen = true;
+
+    return new Promise((resolve) => {
+      const input = this.inputPanel;
+      // The listeners of the focus are kept and put back afterwards: the
+      // input must not read the keys while the question is open, but it has
+      // to read them again afterwards.
+      const focusListeners = input ? input.listeners('focus') : [];
+
+      const box = blessed.box({
+        parent: this.screen,
+        border: { type: 'line', fg: 'red' },
+        left: 'center',
+        top: 'center',
+        width: '60%',
+        height: 7,
+        label: ' Confirm ',
+        tags: false,
+        content: String(message) + '\n\n  (y) yes    (n) no    (Enter) ' + (fallback ? 'yes' : 'no'),
+      });
+
+      let done = false;
+      const finish = (answer) => {
+        if (done) return;
+        done = true;
+        this.questionOpen = false;
+        this.screen.removeListener('keypress', onKey);
+        if (input) {
+          input.removeAllListeners('focus');
+          for (const listener of focusListeners) input.on('focus', listener);
+        }
+        // The box must not stay behind: a hidden box would pile up with
+        // every question.
+        box.destroy();
+        const index = this.screen.history.indexOf(box);
+        if (index >= 0) this.screen.history.splice(index, 1);
+        // The command line takes the keys again.
+        if (input) {
+          if (this.screen.focused !== input) {
+            input.focus();
+          } else if (!input._reading) {
+            input.readInput();
+          }
+        }
+        this.screen.render();
+        resolve(answer);
+      };
+
+      const onKey = (ch, key) => {
+        const name = key && key.name ? key.name : '';
+        if (name === 'y' || ch === 'y') { finish(true); return; }
+        if (name === 'n' || ch === 'n') { finish(false); return; }
+        if (name === 'escape') { finish(false); return; }
+        if (name === 'enter') { finish(fallback); return; }
+      };
+
+      // The input stops reading the keys: the focus of the screen moves to
+      // the box and the text box is blurred. Without the removal of the
+      // focus listeners the text box would start reading again at once.
+      if (input) input.removeAllListeners('focus');
+      this.screen.on('keypress', onKey);
+      this.screen.focused = box;
+      // The screen must give out the keys - while the input reads them
+      // the screen stays quiet and the question would never get an
+      // answer.
+      this.screen.grabKeys = false;
+      this.screen.render();
     });
-    questionBox.ask(msg, callback);
+  }
+
+  // Leaves the terminal the way it was found. Without it the terminal
+  // stays in the alternate screen after the TUI is left.
+  destroy() {
+    if (this.screen && typeof this.screen.destroy === 'function') {
+      this.screen.destroy();
+    }
+    this.screen = null;
   }
 }
 
@@ -571,6 +693,8 @@ module.exports = {
   HEADERS,
   COLUMN_WIDTHS,
   MIN_COLUMN_WIDTHS,
+  MIN_TABLE_HEIGHT,
+  MIN_LOG_HEIGHT,
   fitColumnWidths,
   fitTableLayout,
   ROLE_ORDER,

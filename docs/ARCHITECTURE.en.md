@@ -180,7 +180,8 @@ driveWatcher, local(LocalDrive), startTime, writerChain / readerChain
 | `startChannel(id)` | Dispatches to the writer or reader path, §5.2 |
 | `stopChannel(id)` | Stops the channel and clears `wasRunning` |
 | `joinChannel(id, localDataFolder?)` | Joins as reader; **unknown IDs are registered automatically**, §5.4 |
-| `leaveChannel(id)` | Reader only; emits `leave:confirm` and lets the front end decide the cleanup |
+| `leaveChannel(id)` | Reader only; emits `leave:confirm` and lets the front end decide the cleanup (the desktop app takes this path) |
+| `leaveChannelNow(id, deleteLocalData?)` | Reader only; **leaves immediately**: stops the channel → drops the local subscription → with `deleteLocalData=true` deletes the contents of the local folder and the storage folder of this device. The TUI `leave` command calls it after two confirmations, exactly like the desktop app (`leaveChannelNow(id, !!deleteLocalData)`) |
 | `deleteChannel(id)` | Stops → deletes the storage folder → removes the config entry → drops the manifest → fixes `default_channel_id` |
 | `clearChannelData(id, type)` | `storage` deletes the storage; `local` **really deletes the contents of the local folder** (the folder itself is kept); `all` does both |
 | `setDataPath(path)` | Writes `cfg.data_path`, refreshes `this.dataPath` and persists it (M4) |
@@ -192,7 +193,7 @@ driveWatcher, local(LocalDrive), startTime, writerChain / readerChain
 | `getLocalPath(id)` / `getStoragePath(id)` | The path of the local folder / of the storage, used to open them and to work with the files |
 | `addFile(id, fileName, content)` | Writer-only; accepts text/binary payloads only (M8) |
 
-**Events**: `status` (periodic snapshot), `peer:connected`, `leave:confirm`.
+**Events**: `status` (periodic snapshot), `peer:connected`, `leave:confirm` (emitted by `leaveChannel()` to ask the front end for a cleanup strategy; **the TUI does not subscribe to it any more**, it calls `leaveChannelNow` directly).
 
 ### 4.4 `backend/src/lib/screen.js` — TUI
 
@@ -210,10 +211,27 @@ grid any more; `_layout()` recomputes them on startup and on every `resize`):
   > contained `dhtPort`.
 - Bottom: the `contrib.log` log panel; in a terminal that is too short the log is
   hidden — the channels come first.
-- The `blessed.textbox` command input at the very bottom (enter runs the command,
-  `q` or `Ctrl-C` leaves).
-- `question()`: a centered `blessed.question` box that asks how much has to be
-  cleared when a channel is left.
+- The `blessed.textbox` command input at the very bottom (enter runs the command).
+  `_createScreen()` calls `inputPanel.focus()` explicitly after the `append()` —
+  without it the input never gets the focus and not a single command can be typed.
+- Leaving the TUI: the `exit` (or `quit`) command, or `Ctrl-C`. `Ctrl-C` is
+  registered on the **program** (`screen.program.key('C-c')`) — a screen level
+  `screen.key()` gets no keys while `grabKeys` is true (that is while the command
+  input reads the keys), so `Ctrl-C` was completely dead while typing. `exit`
+  does **not** enter the command queue: it leaves at once and is not blocked by a
+  queued command or by an open confirmation box.
+- The confirmation box is a self built `askYesNo(message, defaultAnswer)`
+  (`blessed.box` + a screen level keypress); `blessed.question` is not used any
+  more — its callback gets a boolean and `enter` answers `true`, which is a
+  dangerous default for something that deletes the local copy. `y` = yes,
+  `n` / `Esc` = no, `Enter` = the default (**every destructive operation defaults
+  to no**). While the box is open the input stops reading the keys
+  (`screen.grabKeys = false` + the focus listeners are removed temporarily);
+  afterwards the box is destroyed, taken out of `screen.history` and the input
+  reads the keys again.
+- Very small terminals: the statistics bar is hidden below 10 rows, the table keeps
+  at least 5 rows (`MIN_TABLE_HEIGHT`) or is hidden completely so that the log
+  takes over, and the log keeps at least 3 rows (`MIN_LOG_HEIGHT`).
 
 A channel that is not running shows `—` for its version and its peers; a running
 channel without peers shows `0` — the same wording as the desktop application.
@@ -512,6 +530,19 @@ does the real boundary checking.
 8. Creating a channel with an existing name replaces the config entry (the old storage is kept aside, §5.1); that branch is currently unreachable and is pure defence in depth.
 9. The **macOS-specific path is not verified on hardware**: the darwin "keep the service alive on close / rebuild handlers on revive" behaviour (M1) was changed and reviewed at the code level only.
 
+**Fixed in this round (no longer a limitation)**
+
+- The TUI command input really gets the focus now — before, not a single command
+  could be typed.
+- `Ctrl-C` leaves the TUI even while the command line reads the keys (it is
+  registered on the program).
+- `leave` calls `leaveChannelNow` for real; leaving and deleting ask the user
+  first and the default is no.
+- `start`, `stop` and `delete` are implemented commands and not only a line in the
+  help text.
+- The panels no longer overlap and never get a negative height in a very small
+  terminal.
+
 ---
 
 ## 9. Environment constraint: `HOME` must look like a home directory
@@ -563,11 +594,11 @@ TUI commands (aligned with the desktop application):
 
 | Command | What it does |
 | --- | --- |
-| `create <name> [folder] [--desc <text>]` | Creates a channel (writer) |
-| `join <id> [folder] [--desc <text>]` | Joins a channel as reader |
-| `start <id>` / `stop <id>` | Starts / stops a channel |
-| `delete <id>` | Deletes a channel |
-| `leave <id>` | Leaves a channel and then asks what to clear (storage / local / both / neither) |
+| `create <name> [folder] [--desc <text>]` | Creates a channel (writer). Exactly **one** word after the name is the local folder, **several** words are the description; `--folder <path>` and `--desc <text>` win over the positional arguments (a description with spaces needs quotes: `--desc 'text'`) |
+| `join <id> [folder] [--desc <text>]` | Joins a channel as reader, the folder / description rules are the ones of `create` |
+| `start <id>` / `stop <id>` | Starts / stops a channel; an unknown id is reported |
+| `delete <id>` | Deletes a channel, **a confirmation is required** (the default is no) |
+| `leave <id>` | Leaves a channel, **two confirmations**: (1) leave at all, (2) delete the local copy on this device (the default is no). Afterwards `leaveChannelNow(id, deleteLocalData)` is called, exactly like the desktop app |
 | `list` | Lists the channels (with the whole id) |
 | `info <id> [--filter <text>]` | The report of a channel: local folder and drive listing, filterable by name |
 | `set-desc <id> [text]` | Sets the description of a channel |
@@ -576,10 +607,16 @@ TUI commands (aligned with the desktop application):
 | `open-local <id>` / `open-storage <id>` | Opens a folder in the file manager |
 | `set-data-path <path>` | Sets the data directory |
 | `about` | Version and runtime information (like the About page of the desktop app) |
-| `help` / `exit` | The list of the commands / leaves the TUI |
+| `help` | The list of the commands |
+| `exit` / `quit` | Leaves the TUI (the same as `Ctrl-C`) |
+
+Option parsing: both `--option value` and `--option=value` are understood; `--desc`
+and `--folder` never swallow the next `--option` as their value.
 
 CLI semantics: `--create/--delete/--leave/--set-data-path` are one-shot commands
-that close the service and exit; `--start/--join` stay in the foreground and shut
+that close the service and exit (`--leave-channel` leaves without deleting the
+local copy — the command line has no interactive confirmation, so a destructive
+step is not executed by default); `--start/--join` stay in the foreground and shut
 down gracefully on SIGINT/SIGTERM — the channel is stopped, `wasRunning` is
 recorded and the storage lock is released.
 
@@ -678,6 +715,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | Chromium aborted when `HOME` pointed at an empty directory → `ensureHomeSkeleton()` creates the directory skeleton |
 | Extra | — | The IPC channel list was duplicated in three places → consolidated into `shared/channels.json`; the dead channels `config:get` / `config:set` / `peer:list` / `peer:disconnected` were removed |
 | Extra | — | v1.0.1: new About page (entry next to Channels in the top bar) and the `app:version` channel, the version is reported by the main process. v1.0.2: the author is now openroc and the license matches the root LICENSE (Apache-2.0); the license text ships with the installer |
+| Extra | — | TUI review: the command input never got the focus / `Ctrl-C` was dead while the keys were read / `leave` only emitted an event / `start`, `stop` and `delete` were missing / the layout broke in very small terminals → explicit focus + a program level `Ctrl-C` + `leaveChannelNow` with two confirmations + the missing command branches + minimum panel heights |
 
 ---
 

@@ -169,7 +169,8 @@ startTime, writerChain / readerChain（同步串行链）
 | `startChannel(id)` | 按角色分派到 writer / reader 路径，见 §5.2 |
 | `stopChannel(id)` | 停机 + `wasRunning=false` |
 | `joinChannel(id, localDataFolder?)` | 以 reader 身份加入，**未知 id 也会按 drive key 注册**，见 §5.3 |
-| `leaveChannel(id)` | 仅 reader 可用；**仅发出 `leave:confirm` 事件**，由前端决定清理策略 |
+| `leaveChannel(id)` | 仅 reader 可用；**仅发出 `leave:confirm` 事件**，由前端决定清理策略（桌面端走这条） |
+| `leaveChannelNow(id, deleteLocalData?)` | 仅 reader 可用；**立即执行离开**：停机 → 取消本机订阅 → `deleteLocalData=true` 时删除本地目录内容与本机 storage 目录。TUI 的 `leave` 命令走这条（两段确认后调用），与桌面端 `leaveChannelNow(id, !!deleteLocalData)` 口径一致 |
 | `deleteChannel(id)` | 停机 + 删除 storage 目录 + 移除配置 + 清除 manifest + 修正 `default_channel_id` |
 | `clearChannelData(id, type)` | `storage` 删存储；`local` **真删本地目录内容（保留目录本身）**；`all` 两者都删 |
 | `setDataPath(path)` | 写入 `cfg.data_path`、刷新 `this.dataPath` 并落盘（M4） |
@@ -181,7 +182,7 @@ startTime, writerChain / readerChain（同步串行链）
 | `getLocalPath(id)` / `getStoragePath(id)` | 返回本地目录 / 存储目录，供打开目录与文件操作使用 |
 | `addFile(id, fileName, content)` | writer 写入文件并立即触发同步；仅接受文本 / 二进制负载（M8） |
 
-**事件**：`status`（周期状态快照）、`peer:connected`（新 peer 上线）、`leave:confirm`（请求前端确认离开策略）。
+**事件**：`status`（周期状态快照）、`peer:connected`（新 peer 上线）、`leave:confirm`（由 `leaveChannel()` 发出，请求前端确认离开策略；**TUI 不再订阅该事件**，它直接调用 `leaveChannelNow`）。
 
 ### 4.4 `backend/src/lib/screen.js` — TUI
 
@@ -191,8 +192,10 @@ startTime, writerChain / readerChain（同步串行链）
 - 中部：`contrib.table` 频道表格，按角色分组（Writers 在前、Readers 在后，未知角色归入 Other 而不是丢失）；列宽随终端宽度收缩，描述列先让步。
   > 表格列：Name / Role / Status / Size / Ver / Peers / Uptime / Description。原来的 "DHT" 列恒为 0（快照里从来没有 `dhtPort` 字段），已删除。
 - 下部：`contrib.log` 日志面板；终端太矮时隐藏日志面板，表格优先。
-- 底部：`blessed.textbox` 命令输入框（回车执行，`q` 或 `Ctrl-C` 退出）。
-- `question()`：居中 `blessed.question` 确认框，用于离开频道时选择清理范围。
+- 底部：`blessed.textbox` 命令输入框（回车执行命令）。`_createScreen()` 在 `append()` 之后**显式 `inputPanel.focus()`** —— 否则输入框永远拿不到焦点，TUI 根本无法输入任何命令。
+- 退出：输入 `exit`（或 `quit`）命令，或按 `Ctrl-C`。`Ctrl-C` 注册在 **program 级**（`screen.program.key('C-c')`）—— 屏幕级 `screen.key()` 在 `grabKeys` 为真（命令输入框正在读键）时收不到按键，命令行读键期间 `Ctrl-C` 会完全失效。`exit` **不进入命令队列**，立即退出，不会被排队中的命令或打开的确认框挡住。
+- 确认框：自建 `askYesNo(message, defaultAnswer)`（`blessed.box` + 屏幕级 keypress），**不再使用 `blessed.question`** —— 后者回调给的是布尔值、且 Enter 默认返回 `true`，对删除本地副本这类破坏性操作是危险的默认值。`y` = 是，`n` / `Esc` = 否，`Enter` = 默认值（**破坏性操作一律默认否**）。确认框打开时输入框停止读键（`screen.grabKeys = false` + 临时移出 focus 监听），关闭时 `box.destroy()` 并从 `screen.history` 移除，输入框恢复读键。
+- 极小终端兜底：终端高度不足 10 行时隐藏统计条；表格至少保留 5 行（`MIN_TABLE_HEIGHT`），放不下就整体隐藏并由日志面板接管；日志至少 3 行（`MIN_LOG_HEIGHT`）。
 
 未运行的频道，其 Ver / Peers 显示 `—`；运行中但没有 peer 时显示 `0` —— 与桌面端口径一致。
 
@@ -484,6 +487,11 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 - 目录大小统计不再阻塞事件循环。
 - Info 弹窗的计数与列表一致，并区分"本地目录文件"与"drive 条目"。
 - TUI 不再显示恒为 0 的 DHT 列。
+- TUI 命令输入框现在能拿到焦点（此前完全无法输入命令）。
+- `Ctrl-C` 在命令行读键期间也能退出（改为 program 级注册）。
+- `leave` 命令真正调用 `leaveChannelNow`；离开与删除都需要用户确认，且默认否。
+- `start` / `stop` / `delete` 不再只是帮助文本里的条目，命令分支已补齐。
+- 极小终端下面板不再重叠，也不会出现负的高度。
 - preload 暴露 `removeListener`。
 - IPC 频道名单收敛为 `shared/channels.json` 单一来源；死频道 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 已删除。
 
@@ -529,11 +537,11 @@ TUI 内可用命令（与桌面端功能对齐）：
 
 | 命令 | 说明 |
 | --- | --- |
-| `create <name> [folder] [--desc <text>]` | 创建频道（writer） |
-| `join <id> [folder] [--desc <text>]` | 以 reader 加入频道 |
-| `start <id>` / `stop <id>` | 启停频道 |
-| `delete <id>` | 删除频道 |
-| `leave <id>` | 离开频道，随后选择清理范围（storage / 本地 / 两者 / 都不） |
+| `create <name> [folder] [--desc <text>]` | 创建频道（writer）。名称后**恰好一个词**当本地目录、**多个词**当描述；`--folder <path>` / `--desc <text>` 优先于位置参数（带空格的描述需要加引号：`--desc 'text'`） |
+| `join <id> [folder] [--desc <text>]` | 以 reader 加入频道，目录 / 描述的判定规则同 `create` |
+| `start <id>` / `stop <id>` | 启停频道；频道不存在时给出提示 |
+| `delete <id>` | 删除频道，**需要确认**（默认否） |
+| `leave <id>` | 离开频道，**两段确认**：① 是否离开；② 是否删除本机本地副本（默认否）。确认后调用 `leaveChannelNow(id, deleteLocalData)`，与桌面端一致 |
 | `list` | 列出频道（含完整 id） |
 | `info <id> [--filter <text>]` | 频道详情：本地目录与 drive 清单，可按文件名过滤 |
 | `set-desc <id> [text]` | 设置频道描述 |
@@ -542,9 +550,12 @@ TUI 内可用命令（与桌面端功能对齐）：
 | `open-local <id>` / `open-storage <id>` | 在文件管理器中打开目录 |
 | `set-data-path <path>` | 设置数据目录 |
 | `about` | 版本与运行时信息（同桌面端 About 页） |
-| `help` / `exit` | 帮助 / 退出 |
+| `help` | 帮助 |
+| `exit` / `quit` | 退出 TUI（等价于 `Ctrl-C`） |
 
-> CLI 语义：`--create/--delete/--leave/--set-data-path` 是**一次性命令**，执行完关闭服务并退出；`--start/--join` **前台常驻**，收到 SIGINT/SIGTERM 时会先 `close()`（记录 `wasRunning`、释放 storage 锁）再退出。
+> 参数解析：`--option value` 与 `--option=value` 都支持；`--desc` / `--folder` 不会把下一个 `--option` 当成自己的值吞掉。
+
+> CLI 语义：`--create/--delete/--leave/--set-data-path` 是**一次性命令**，执行完关闭服务并退出（`--leave-channel` 只离开频道、不删除本地副本 —— 命令行没有交互确认，破坏性步骤默认不执行）；`--start/--join` **前台常驻**，收到 SIGINT/SIGTERM 时会先 `close()`（记录 `wasRunning`、释放 storage 锁）再退出。
 
 ### 10.2 桌面端
 
@@ -644,6 +655,7 @@ start <id>
 | 额外 | — | IPC 频道名单三处重复定义 → 收敛到 `shared/channels.json` 单一来源，删除 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 死频道 |
 | 额外 | — | v1.0.1：新增 About 页面（顶栏 `Channels` 右侧入口）与 `app:version` 频道，版本号由主进程上报；版本号统一升到 1.0.1 |
 | 额外 | — | v1.0.2：作者名改为 openroc；许可与仓库根 LICENSE 对齐为 Apache-2.0，并把许可正文随安装包分发 |
+| 额外 | — | TUI 复审：输入框拿不到焦点 / `Ctrl-C` 在读键期间失效 / `leave` 只发事件不执行 / `start`·`stop`·`delete` 缺失 / 极小终端布局越界 → 显式聚焦 + program 级 `Ctrl-C` + `leaveChannelNow` 两段确认 + 补齐命令分支 + 最小面板高度兜底 |
 
 ---
 
