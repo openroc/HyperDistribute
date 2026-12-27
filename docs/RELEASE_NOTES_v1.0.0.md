@@ -93,8 +93,7 @@ manual uploads.
   regenerate the icons automatically, so a fresh clone always builds.
 - **Packaging chain works end to end** — the backend and shared sources are
   vendored into the app at build time, `loadFile` no longer escapes the ASAR
-  archive, and the electron-builder configuration produces a working Windows
-  installer.
+  archive, and the electron-builder configuration produces a Windows installer.
 
 ### Terminal UI (`hyperdistribute/backend`)
 
