@@ -93,14 +93,17 @@ H:\code\hyperdistribute
 
 ## 4. 模块职责
 
-### 4.1 `shared/index.js` — 共享常量
+### 4.1 `shared/` — 共享常量
 
-- `IPC_CHANNELS`：IPC 频道名白名单（Channel CRUD、Peer 事件、配置、系统）。
-- `CHANNEL_ROLE`：`writer` / `reader`。
-- `CHANNEL_STATUS`：`stopped` / `starting` / `running` / `stopping`。
-- `DEFAULT_CONFIG_PATH` / `DEFAULT_DATA_PATH`。
+- `shared/channels.json`：**IPC 频道名的唯一来源**。
+  - `IPC_CHANNELS`：Channel CRUD、`peer:connected`、`app:quit`、`dialog:selectFolder`、`file:delete`。
+  - `WINDOW_CHANNELS`：`close-window` / `minimize-window` / `maximize-window`。
+  - `LOG_CHANNEL`：`renderer:log`。
+- `shared/index.js`：`CHANNEL_ROLE`（`writer` / `reader`）、`CHANNEL_STATUS`（`stopped` / `starting` / `running` / `stopping`）、`DEFAULT_CONFIG_PATH` / `DEFAULT_DATA_PATH`，并从 `channels.json` 再导出上面三组频道名。
 
-> 注意：同一份 IPC 名单在 `desktop/src/electron/preload/index.js`、`desktop/src/renderer/lib/api.ts`、`shared/index.js` 三处**重复定义**（渲染进程是浏览器上下文，无法直接 import CJS）。修改频道名需三处同步。
+> IPC 频道名现在**只有一处定义**：`shared/channels.json`。`desktop/src/electron/preload/index.js`、`desktop/src/renderer/lib/api.ts`、`shared/index.js` 与后端的 peer 事件全部 import 它（渲染进程是浏览器上下文，但可以直接 import JSON），改频道名不再需要多处同步。
+>
+> 早期版本在 `shared/index.js` 与 preload 里各自保留了一份名单，其中 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 是**死频道**——主进程从来没有对应的 handler。它们已在 P3 轮（白名单收敛）删除；`peer:connected` 保留（后端会推送），只是渲染进程目前还没消费它。
 
 ### 4.2 `backend/src/lib/config.js` — 配置与路径
 
@@ -365,7 +368,7 @@ idle ────────────────────► stopped ─
 渲染进程 (Vue)
   │  store/channel.ts → api.ts → window.electron.ipcRenderer.invoke(channel, payload)
   ▼
-preload (contextBridge 白名单过滤)
+preload (contextBridge 白名单过滤，白名单来自 shared/channels.json)
   ▼
 主进程 ipcMain.handle → 参数校验 → channelService.<方法>()
   ▼
@@ -379,6 +382,8 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 频道 CRUD 与状态类 handler（`channel:create/join/leave/delete/start/stop/list/info`）执行完成后**直接返回最新状态快照**，前端无需额外拉取。
 
 例外：`channel:clear` 无返回值、`channel:addFile` 返回布尔值、`file:rename` / `file:delete` 返回布尔值 —— 这几个 handler 不返回快照，前端需依赖 `channel:status` 推送或自行重新拉取。
+
+白名单只有一份：`shared/channels.json` 同时被主进程、preload、渲染层 import；不在其中的频道（如已删除的 `config:get` / `config:set`）在 preload 侧直接被忽略或 `Promise.reject`。
 
 ---
 
@@ -413,7 +418,7 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 | `electron.js: isValidFileContent` | `channel:addFile` 的负载类型与体积校验（≤ 10 MB） |
 | `electron.js: file:rename / file:delete` | `resolve()` 归一后用 `isPathInside()` 做**带分隔符的边界判断**，同前缀目录无法绕过（C3 轮修复，M7） |
 | `electron.js: file:rename`（M7） | 只给文件名（不含目录分隔符）时，重命名保留原所在子目录，不会把文件挪到频道根目录 |
-| `preload/index.js` | IPC 频道白名单，渲染进程无法调用未列出的频道 |
+| `preload/index.js` | IPC 频道白名单（来源 `shared/channels.json`），渲染进程无法调用未列出的频道 |
 | `electron.js` | `contextIsolation: true`、`nodeIntegration: false` |
 
 > 原先的死代码 `sanitizePath()` 已删除：它没有任何调用点，真正的边界判断由 `isPathInside()` 承担。
@@ -426,7 +431,7 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 
 1. **`log4js` 依赖未使用**，日志实际走 `console.log` / TUI 日志面板。
 2. **`peer:connected` 事件未被渲染进程消费**，peer 上线没有 UI 反馈。
-3. **`config:get` / `config:set`** 在 preload 白名单中但主进程无对应 handler，调用会失败。
+3. **配置不经 IPC 暴露**：`config:get` / `config:set` 从未实现主进程 handler，已随白名单收敛一并删除，渲染进程无法读写 `config.json`。
 4. **`channel:join` 强制要求 `localDataFolder`**（IPC 层），而后端允许省略并自动生成 `reader_*` 目录 —— 两端口径不一致。
 5. **macOS 构建未验证**：打包配置里保留了 dmg target，但只在 Windows 上验证过免安装目录。
 6. **NSIS 安装包未验证**：只验证了 `electron-builder --dir --win` 的免安装目录产物。
@@ -444,6 +449,7 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 - Info 弹窗的计数与列表一致，并区分"本地目录文件"与"drive 条目"。
 - TUI 不再显示恒为 0 的 DHT 列。
 - preload 暴露 `removeListener`。
+- IPC 频道名单收敛为 `shared/channels.json` 单一来源；死频道 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 已删除。
 
 ---
 
@@ -552,7 +558,7 @@ start <id>
 
 ---
 
-## 12. 修复记录（2026-12-26）
+## 12. 修复记录（2026-12-26 ~ 2026-12-27）
 
 | 级别 | 编号 | 一句话 |
 |------|------|--------|
@@ -582,6 +588,7 @@ start <id>
 | Low | — | 删除死代码 `sanitizePath`、未使用的 `writerMirror`；修正 sizeCache 归属；TUI 去掉恒 0 的 DHT 列；preload 补 `removeListener` |
 | 额外 | — | `createChannel` 同名覆盖不再 rmSync 旧 storage（改名保留） |
 | 额外 | — | HOME 指向空目录时 Chromium 启动即崩 → `ensureHomeSkeleton()` 预建目录骨架 |
+| 额外 | — | IPC 频道名单三处重复定义 → 收敛到 `shared/channels.json` 单一来源，删除 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 死频道 |
 
 ---
 

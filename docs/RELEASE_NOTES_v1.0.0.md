@@ -161,7 +161,9 @@ npm run build             # full package via electron-builder → dist_release/
 - The `peer:connected` event is not consumed by the renderer, so peer arrivals
   have no UI feedback.
 - `config:get` / `config:set` are whitelisted in the preload bridge but have no
-  main-process handler.
+  main-process handler. (They were never implemented; after v1.0.0 the dead
+  channels were removed and the whitelist was consolidated into
+  `shared/channels.json`.)
 - The GUI's Join dialog requires a local folder, while the backend would happily
   generate a default `reader_*` folder.
 

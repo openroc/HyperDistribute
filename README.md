@@ -252,7 +252,8 @@ hyperdistribute/            # application code (npm workspaces root)
 │           ├── lib/api.ts          # IPC constants and typed wrappers
 │           └── views/Channels.vue  # the single page
 └── shared/
-    └── index.js              # shared IPC names, roles, states, default paths
+    ├── channels.json         # the single source of truth for the IPC channel names
+    └── index.js              # shared roles, states, default paths
 ```
 
 `shared/` has no `package.json`, so npm silently skips it as a workspace; it is
@@ -306,7 +307,9 @@ build and code signing are not verified yet.
 
 - The renderer runs with `contextIsolation: true` and `nodeIntegration: false`;
   all privileged work happens in the Electron main process.
-- The preload script exposes only an explicit whitelist of IPC channels.
+- The preload script exposes only an explicit whitelist of IPC channels. The
+  list lives in `shared/channels.json` and is imported by the main process, the
+  preload bridge and the renderer, so the three copies can no longer drift apart.
 - All IPC payloads are validated (required fields, maximum string length) in the
   main process before reaching the backend; file payloads must be text or binary
   and are size-capped.
@@ -334,8 +337,9 @@ The current implementation has a few rough edges, documented in detail in
   `console.log` and the TUI log panel.
 - `peer:connected` is not consumed by the renderer, so peer arrivals have no UI
   feedback.
-- `config:get` / `config:set` are whitelisted in the preload bridge but have no
-  main-process handler.
+- The renderer cannot read or write `~/.hyperdistribute/config.json` over IPC:
+  `config:get` / `config:set` were never implemented and have been removed from
+  the whitelist, so no config channel reaches the main process.
 - The GUI's Join dialog requires a local folder, while the backend would happily
   generate a default `reader_*` folder.
 - Only the Windows unpacked build is verified. The NSIS installer and the macOS

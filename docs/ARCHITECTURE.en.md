@@ -93,14 +93,27 @@ H:\code\hyperdistribute
 
 ## 4. Modules
 
-### 4.1 `shared/index.js` — shared constants
+### 4.1 `shared/` — shared constants
 
-`IPC_CHANNELS` (whitelist), `CHANNEL_ROLE` (`writer`/`reader`), `CHANNEL_STATUS`
-(`stopped`/`starting`/`running`/`stopping`), `DEFAULT_CONFIG_PATH`, `DEFAULT_DATA_PATH`.
+`shared/channels.json` is the **single source of truth** for the IPC channel
+names: `IPC_CHANNELS` (channel CRUD, `peer:connected`, `app:quit`,
+`dialog:selectFolder`, `file:delete`), `WINDOW_CHANNELS`
+(`close-window`/`minimize-window`/`maximize-window`) and `LOG_CHANNEL`
+(`renderer:log`).
 
-> The same IPC list is duplicated in `desktop/src/electron/preload/index.js`,
-> `desktop/src/renderer/lib/api.ts` and `shared/index.js` (the renderer is a
-> browser context and cannot import CJS). Change a name in all three.
+`shared/index.js` holds `CHANNEL_ROLE` (`writer`/`reader`), `CHANNEL_STATUS`
+(`stopped`/`starting`/`running`/`stopping`), `DEFAULT_CONFIG_PATH`,
+`DEFAULT_DATA_PATH`, and re-exports the three channel groups above.
+
+> The channel names are now defined **in one place only**. The preload bridge,
+> the renderer's `api.ts`, `shared/index.js` and the backend peer event all
+> import `shared/channels.json`, so a channel name can no longer drift apart.
+>
+> Older versions kept a second copy of the list and included the dead channels
+> `config:get` / `config:set` / `peer:list` / `peer:disconnected` — they
+> never had a main-process handler and were removed when the whitelist was
+> consolidated. `peer:connected` is kept (the backend pushes it), although the
+> renderer does not consume it yet.
 
 ### 4.2 `backend/src/lib/config.js` — configuration
 
@@ -358,7 +371,7 @@ back to `stopped` **without** deleting the channel's storage or configuration.
 
 ```
 renderer (Vue) → store/channel.ts → api.ts → window.electron.ipcRenderer.invoke
-  → preload (whitelist) → ipcMain.handle → validation → channelService.<method>
+  → preload (whitelist from shared/channels.json) → ipcMain.handle → validation → channelService.<method>
   → main process pushes 'channel:status' → preload → store.listenStatus() → table
 ```
 
@@ -395,7 +408,7 @@ and `file:delete` (booleans).
 | `electron.js: isValidFileContent` | `channel:addFile` payload type and size (≤ 10 MB) |
 | `electron.js: file:rename / file:delete` | `resolve()` then `isPathInside()` — separator-aware, so a sibling folder with a common prefix cannot be reached |
 | `electron.js: file:rename` (M7) | A bare file name keeps the file in its current subfolder instead of moving it to the channel root |
-| `preload/index.js` | IPC channel whitelist |
+| `preload/index.js` | IPC channel whitelist (sourced from `shared/channels.json`) |
 | `electron.js` | `contextIsolation: true`, `nodeIntegration: false` |
 
 The dead helper `sanitizePath()` was removed — it had no callers; `isPathInside()`
@@ -407,7 +420,9 @@ does the real boundary checking.
 
 1. `log4js` is declared but unused.
 2. `peer:connected` is not consumed by the renderer, so peer arrivals have no UI feedback.
-3. `config:get` / `config:set` are whitelisted but have no main-process handler.
+3. Configuration is not exposed over IPC: `config:get` / `config:set` never
+   had a main-process handler and were removed with the whitelist consolidation,
+   so the renderer cannot read or write `config.json`.
 4. The GUI's Join dialog requires a local folder while the backend would generate a default `reader_*` folder.
 5. The macOS build is configured (DMG) but unverified.
 6. The NSIS installer is configured but unverified — only the unpacked Windows directory was tested.
@@ -533,7 +548,7 @@ Both machines must be able to discover each other over DHT/relay.
 
 ---
 
-## 12. Fix log (2026-12-26)
+## 12. Fix log (2026-12-26 ~ 2026-12-27)
 
 | Level | ID | One-liner |
 |-------|----|-----------|
@@ -563,6 +578,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Low | — | Removed dead code (`sanitizePath`, unused `writerMirror`), fixed the size-cache owner, dropped the always-zero DHT column, exposed `removeListener` |
 | Extra | — | `createChannel` no longer `rmSync`s the old storage when a name is reused (it is renamed aside) |
 | Extra | — | Chromium aborted when `HOME` pointed at an empty directory → `ensureHomeSkeleton()` creates the directory skeleton |
+| Extra | — | The IPC channel list was duplicated in three places → consolidated into `shared/channels.json`; the dead channels `config:get` / `config:set` / `peer:list` / `peer:disconnected` were removed |
 
 ---
 
