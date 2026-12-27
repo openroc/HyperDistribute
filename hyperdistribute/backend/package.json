@@ -2,7 +2,7 @@
   "name": "hyperdistribute-backend",
   "version": "1.0.1",
   "main": "src/main.cjs",
-  "author": "xtrader",
+  "author": "openroc",
   "description": "HyperDistribute P2P Channel Backend (TUI)",
   "license": "MIT",
   "scripts": {
