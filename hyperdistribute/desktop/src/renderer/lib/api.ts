@@ -1,30 +1,10 @@
 // desktop/src/renderer/lib/api.ts
-// IPC wrapper - shared constants duplicated here since renderer runs in browser context
+// IPC wrapper. The channel names come from the shared workspace - the same
+// file the main process and the preload bridge use, so they cannot drift.
 
-const IPC_CHANNELS = {
-  CHANNEL_CREATE: 'channel:create',
-  CHANNEL_JOIN: 'channel:join',
-  CHANNEL_LEAVE: 'channel:leave',
-  CHANNEL_DELETE: 'channel:delete',
-  CHANNEL_LIST: 'channel:list',
-  CHANNEL_STATUS: 'channel:status',
-  CHANNEL_INFO: 'channel:info',
-  CHANNEL_START: 'channel:start',
-  CHANNEL_STOP: 'channel:stop',
-  CHANNEL_CLEAR: 'channel:clear',
-  CHANNEL_ADD_FILE: 'channel:addFile',
-  CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
-  CHANNEL_OPEN_FOLDER: 'channel:openFolder',
-  CHANNEL_RESTORE: 'channel:restore',
-  PEER_LIST: 'peer:list',
-  PEER_CONNECTED: 'peer:connected',
-  PEER_DISCONNECTED: 'peer:disconnected',
-  CONFIG_GET: 'config:get',
-  CONFIG_SET: 'config:set',
-  APP_QUIT: 'app:quit',
-  DIALOG_SELECT_FOLDER: 'dialog:selectFolder',
-  FILE_DELETE: 'file:delete',
-};
+import channels from '../../../../shared/channels.json';
+
+const { IPC_CHANNELS } = channels;
 
 declare global {
   interface Window {

@@ -1,0 +1,28 @@
+{
+  "IPC_CHANNELS": {
+    "CHANNEL_CREATE": "channel:create",
+    "CHANNEL_JOIN": "channel:join",
+    "CHANNEL_LEAVE": "channel:leave",
+    "CHANNEL_DELETE": "channel:delete",
+    "CHANNEL_LIST": "channel:list",
+    "CHANNEL_STATUS": "channel:status",
+    "CHANNEL_INFO": "channel:info",
+    "CHANNEL_START": "channel:start",
+    "CHANNEL_STOP": "channel:stop",
+    "CHANNEL_CLEAR": "channel:clear",
+    "CHANNEL_ADD_FILE": "channel:addFile",
+    "CHANNEL_GET_LOCAL_PATH": "channel:getLocalPath",
+    "CHANNEL_OPEN_FOLDER": "channel:openFolder",
+    "CHANNEL_RESTORE": "channel:restore",
+    "PEER_CONNECTED": "peer:connected",
+    "APP_QUIT": "app:quit",
+    "DIALOG_SELECT_FOLDER": "dialog:selectFolder",
+    "FILE_DELETE": "file:delete"
+  },
+  "WINDOW_CHANNELS": {
+    "CLOSE": "close-window",
+    "MINIMIZE": "minimize-window",
+    "MAXIMIZE": "maximize-window"
+  },
+  "LOG_CHANNEL": "renderer:log"
+}

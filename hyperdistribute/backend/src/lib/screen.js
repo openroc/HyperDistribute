@@ -15,6 +15,17 @@ class MainScreen extends EventEmitter {
   }
 
   render() {
+    // The screen and its widgets are built once. Creating a new blessed screen
+    // for every redraw stacked the screens on top of each other and piled up
+    // stdin listeners, so a key press could trigger the exit more than once.
+    if (!this.screen) {
+      this._createScreen();
+    }
+
+    this.screen.render();
+  }
+
+  _createScreen() {
     this.screen = blessed.screen({
       smartCSR: true,
       title: 'HyperDistribute P2P',

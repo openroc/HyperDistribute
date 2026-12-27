@@ -20,6 +20,30 @@ program.parse(process.argv);
 
 let log = console.log;
 
+// Splits a command line into its parts. A part in double quotes keeps its
+// spaces, so a path like "C:\My Channels\Data" survives the split.
+function splitCommand(text) {
+  const parts = [];
+  let current = '';
+  let quoted = false;
+  for (const char of String(text || '')) {
+    if (char === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (char === ' ' && !quoted) {
+      if (current) {
+        parts.push(current);
+        current = '';
+      }
+      continue;
+    }
+    current += char;
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
 async function startScreen(channelService) {
   const screen = new MainScreen();
   screen.render();
@@ -28,46 +52,52 @@ async function startScreen(channelService) {
 
   screen.on('command', async (text) => {
     log(`> ${text}`);
-    const parts = text.split(' ');
+    const parts = splitCommand(text);
     const cmd = parts[0];
     const arg1 = parts[1];
     const arg2 = parts[2];
 
-    switch (cmd) {
-      case 'create':
-        await channelService.createChannel(arg1, arg2);
-        break;
-      case 'join':
-        await channelService.joinChannel(arg1, arg2);
-        break;
-      case 'leave':
-        await channelService.leaveChannel(arg1);
-        break;
-      case 'start':
-        await channelService.startChannel(arg1);
-        break;
-      case 'stop':
-        await channelService.stopChannel(arg1);
-        break;
-      case 'delete':
-        await channelService.deleteChannel(arg1);
-        break;
-      case 'info':
-        await channelService.channelInfo(arg1);
-        break;
-      case 'list':
-        channelService.listChannels();
-        break;
-      case 'set-data-path':
-        channelService.setDataPath(arg1);
-        break;
-      case 'exit':
-        log('Exiting...');
-        await channelService.close();
-        process.exit(0);
-        break;
-      default:
-        log(`Unknown command: ${cmd}`);
+    // A failing command must not take the whole TUI down: the error is
+    // reported and the screen stays alive.
+    try {
+      switch (cmd) {
+        case 'create':
+          await channelService.createChannel(arg1, arg2);
+          break;
+        case 'join':
+          await channelService.joinChannel(arg1, arg2);
+          break;
+        case 'leave':
+          await channelService.leaveChannel(arg1);
+          break;
+        case 'start':
+          await channelService.startChannel(arg1);
+          break;
+        case 'stop':
+          await channelService.stopChannel(arg1);
+          break;
+        case 'delete':
+          await channelService.deleteChannel(arg1);
+          break;
+        case 'info':
+          await channelService.channelInfo(arg1);
+          break;
+        case 'list':
+          channelService.listChannels();
+          break;
+        case 'set-data-path':
+          channelService.setDataPath(arg1);
+          break;
+        case 'exit':
+          log('Exiting...');
+          await channelService.close();
+          process.exit(0);
+          break;
+        default:
+          log(`Unknown command: ${cmd}`);
+      }
+    } catch (err) {
+      log(`Command "${cmd}" failed: ${err && err.message ? err.message : err}`);
     }
   });
 
@@ -82,15 +112,19 @@ async function startScreen(channelService) {
       `  Local: ${data.localDataFolder}\n\n` +
       `Clear (1) storage only, (2) local only, (3) both, (4) neither?`,
       async (err, answer) => {
-        // The channel has to be stopped first: the storage is locked while the
-        // channel is running, and the local folder is watched by the writer.
-        await channelService.stopChannel(data.id);
+        try {
+          // The channel has to be stopped first: the storage is locked while the
+          // channel is running, and the local folder is watched by the writer.
+          await channelService.stopChannel(data.id);
 
-        if (answer === '1') await channelService.clearChannelData(data.id, 'storage');
-        else if (answer === '2') await channelService.clearChannelData(data.id, 'local');
-        else if (answer === '3') await channelService.clearChannelData(data.id, 'all');
+          if (answer === '1') await channelService.clearChannelData(data.id, 'storage');
+          else if (answer === '2') await channelService.clearChannelData(data.id, 'local');
+          else if (answer === '3') await channelService.clearChannelData(data.id, 'all');
 
-        log(`Left channel "${data.name}".`);
+          log(`Left channel "${data.name}".`);
+        } catch (err) {
+          log(`Leaving the channel failed: ${err && err.message ? err.message : err}`);
+        }
       }
     );
   });
@@ -121,6 +155,13 @@ async function main() {
 
   const args = program.opts();
 
+  // The data path is applied before every other command, so
+  // "--set-data-path <path> --create-channel <name>" works as expected.
+  if (args.setDataPath) {
+    channelService.setDataPath(args.setDataPath);
+    log(`Data path set to: ${args.setDataPath}`);
+  }
+
   if (args.screen) {
     await startScreen(channelService);
     return;
@@ -144,6 +185,10 @@ async function main() {
     log(`Channel ${args.joinChannel} is running as reader. Press Ctrl+C to stop.`);
     await runUntilInterrupted(channelService);
     return;
+  } else if (args.setDataPath) {
+    // Only the data path was given - nothing else to do.
+    await channelService.close();
+    process.exit(0);
   } else {
     program.help();
     return;

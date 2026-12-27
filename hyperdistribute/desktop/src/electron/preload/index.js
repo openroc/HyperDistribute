@@ -2,35 +2,14 @@
 // Preload script - runs in Node context, exposes IPC to renderer
 
 const { contextBridge, ipcRenderer } = require('electron');
+// The channel names are shared with the main process and the renderer - the
+// file is bundled into the preload script, so the values are inlined.
+import channels from '../../../../shared/channels.json';
 
 console.log('[preload] Loading preload script...');
 
 try {
-  // IPC channel whitelist
-  const IPC_CHANNELS = {
-    CHANNEL_CREATE: 'channel:create',
-    CHANNEL_JOIN: 'channel:join',
-    CHANNEL_LEAVE: 'channel:leave',
-    CHANNEL_DELETE: 'channel:delete',
-    CHANNEL_LIST: 'channel:list',
-    CHANNEL_STATUS: 'channel:status',
-    CHANNEL_INFO: 'channel:info',
-    CHANNEL_START: 'channel:start',
-    CHANNEL_STOP: 'channel:stop',
-    CHANNEL_CLEAR: 'channel:clear',
-    CHANNEL_ADD_FILE: 'channel:addFile',
-    CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
-    CHANNEL_OPEN_FOLDER: 'channel:openFolder',
-    CHANNEL_RESTORE: 'channel:restore',
-    PEER_LIST: 'peer:list',
-    PEER_CONNECTED: 'peer:connected',
-    PEER_DISCONNECTED: 'peer:disconnected',
-    CONFIG_GET: 'config:get',
-    CONFIG_SET: 'config:set',
-    APP_QUIT: 'app:quit',
-    DIALOG_SELECT_FOLDER: 'dialog:selectFolder',
-    FILE_DELETE: 'file:delete',
-  };
+  const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = channels;
 
   const validChannels = Object.values(IPC_CHANNELS);
 
@@ -73,14 +52,14 @@ try {
       },
     },
     log: {
-      info: (...args) => ipcRenderer.send('renderer:log', { level: 'info', args }),
-      warn: (...args) => ipcRenderer.send('renderer:log', { level: 'warn', args }),
-      error: (...args) => ipcRenderer.send('renderer:log', { level: 'error', args }),
+      info: (...args) => ipcRenderer.send(LOG_CHANNEL, { level: 'info', args }),
+      warn: (...args) => ipcRenderer.send(LOG_CHANNEL, { level: 'warn', args }),
+      error: (...args) => ipcRenderer.send(LOG_CHANNEL, { level: 'error', args }),
     },
     window: {
-      close: () => ipcRenderer.send('close-window'),
-      minimize: () => ipcRenderer.send('minimize-window'),
-      maximize: () => ipcRenderer.send('maximize-window'),
+      close: () => ipcRenderer.send(WINDOW_CHANNELS.CLOSE),
+      minimize: () => ipcRenderer.send(WINDOW_CHANNELS.MINIMIZE),
+      maximize: () => ipcRenderer.send(WINDOW_CHANNELS.MAXIMIZE),
     },
   });
 

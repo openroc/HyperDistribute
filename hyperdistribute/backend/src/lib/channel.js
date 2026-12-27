@@ -376,10 +376,20 @@ class ChannelService extends EventEmitter {
       try { await inst.discovery.destroy(); } catch (_) { }
     }
     if (inst.swarm) {
+      const swarm = inst.swarm;
       try {
-        if (inst.drive) await inst.swarm.leave(inst.drive.discoveryKey);
-        await inst.swarm.clear();
+        if (inst.drive) await swarm.leave(inst.drive.discoveryKey);
+        await swarm.clear();
       } catch (_) { }
+      // The swarm owns a DHT socket, a server socket and a retry timer. They
+      // survive a leave and a clear, so the swarm has to be destroyed - every
+      // start/stop would leak a socket and keep retrying peers of a channel
+      // that is already stopped.
+      try {
+        await swarm.destroy();
+      } catch (err) {
+        this.log(`Failed to destroy the swarm: ${err.message}`);
+      }
     }
     if (inst.mirror) {
       // mirror-drive@1.14.2 has no close(); only call it when it exists.
@@ -460,13 +470,25 @@ class ChannelService extends EventEmitter {
       });
   }
 
+  // The peer numbers of a channel.
+  //
+  // `peers` are the peers that are connected right now. `swarm.peers` holds
+  // every peer the DHT announced for the topic - including the ones that were
+  // never connected to - so it cannot be shown as "peers that are online".
+  _peerCounts(inst) {
+    if (!inst.swarm) return { peers: 0, peersDiscovered: 0 };
+    const connections = inst.swarm.connections ? inst.swarm.connections.size : 0;
+    const discovered = inst.swarm.peers ? inst.swarm.peers.size : 0;
+    return { peers: connections, peersDiscovered: discovered };
+  }
+
   _updateStatus() {
     try {
       const data = [];
       this.instances.forEach((inst, id) => {
         try {
           const version = inst.drive ? (inst.drive.version || 0) : 0;
-          const peers = inst.swarm ? (inst.swarm.peers ? inst.swarm.peers.size : 0) : 0;
+          const { peers, peersDiscovered } = this._peerCounts(inst);
           const time = inst.startTime
             ? Math.floor((Date.now() - inst.startTime) / 1000 / 60)
             : 0;
@@ -481,6 +503,7 @@ class ChannelService extends EventEmitter {
             size,
             version,
             peers,
+            peersDiscovered,
             time,
           });
         } catch (_) { }
@@ -501,7 +524,7 @@ class ChannelService extends EventEmitter {
     this.instances.forEach((inst, id) => {
       try {
         const version = inst.drive ? (inst.drive.version || 0) : 0;
-        const peers = inst.swarm ? (inst.swarm.peers ? inst.swarm.peers.size : 0) : 0;
+        const { peers, peersDiscovered } = this._peerCounts(inst);
         const time = inst.startTime
           ? Math.floor((Date.now() - inst.startTime) / 1000 / 60)
           : 0;
@@ -516,6 +539,7 @@ class ChannelService extends EventEmitter {
           size,
           version,
           peers,
+          peersDiscovered,
           time,
         });
       } catch (_) { }
@@ -1480,6 +1504,7 @@ class ChannelService extends EventEmitter {
     const listing = await this._listChannelFiles(id, limit, driveListing);
     const size = inst.localDataFolder ? await this._measureFolderSize(id, inst.localDataFolder) : 0;
     const time = inst.startTime ? Math.floor((Date.now() - inst.startTime) / 1000 / 60) : 0;
+    const { peers, peersDiscovered } = this._peerCounts(inst);
     return {
       id: inst.id,
       name: inst.name,
@@ -1492,7 +1517,11 @@ class ChannelService extends EventEmitter {
       // The UI uses this to tell "stopped" apart from "running without peers".
       running: inst.status === CHANNEL_STATUS.RUNNING,
       version: inst.drive ? inst.drive.version : 0,
-      peers: inst.swarm && inst.swarm.peers ? inst.swarm.peers.size : 0,
+      // The peers that are connected right now.
+      peers,
+      // The peers the DHT announced for the channel - more than the connected
+      // ones, because a peer can be known without being connected.
+      peersDiscovered,
       files: listing.files,
       fileCount: listing.total,
       fileCountTruncated: listing.truncated,
@@ -1787,7 +1816,9 @@ class ChannelService extends EventEmitter {
       this.log(`  writable: ${inst.drive.writable}`);
     }
     if (inst.swarm) {
-      this.log(`  peers: ${inst.swarm.peers ? inst.swarm.peers.size : 0}`);
+      const { peers, peersDiscovered } = this._peerCounts(inst);
+      this.log(`  peers: ${peers} (connected)`);
+      this.log(`  peers discovered: ${peersDiscovered}`);
     }
   }
 }

@@ -106,12 +106,14 @@ function formatBytes(bytes: number | null | undefined) {
 
 // The ownership of a local file: shared with the channel, only on this
 // device, or unknown (the channel is stopped and cannot tell).
+// The tree already carries the ownership of every node - it is calculated
+// once when the tree is built, so no subtree is walked again here.
 function ownershipLabel(node: FileTreeNode): string {
-  return resolveOwnership(node);
+  return node.ownership || resolveOwnership(node);
 }
 
 function ownershipClass(node: FileTreeNode): string {
-  const state = resolveOwnership(node);
+  const state = node.ownership || resolveOwnership(node);
   if (state === 'shared') return 'bg-info';
   if (state === 'local') return 'bg-secondary';
   return 'bg-light text-muted border';

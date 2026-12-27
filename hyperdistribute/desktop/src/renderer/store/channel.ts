@@ -37,7 +37,11 @@ export interface ChannelInfo {
   localDataFolder: string;
   size: number;
   version: number;
+  // The peers that are connected to the channel right now.
   peers: number;
+  // The peers the DHT announced for the channel - more than the connected
+  // ones, because a peer can be known without being connected.
+  peersDiscovered?: number;
   time: number;
   files?: ChannelFile[];
   // Total number of files in the local folder (may be larger than files.length).

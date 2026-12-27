@@ -2,6 +2,9 @@
 // Electron main process with IPC handlers bridging to ChannelService
 
 const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron');
+// The channel names are shared with the preload bridge and the renderer.
+// The file is bundled into the main process, so the values are inlined.
+import channels from '../../../../shared/channels.json';
 const { join, resolve, isAbsolute } = require('path');
 const fs = require('fs');
 
@@ -76,6 +79,8 @@ function resolveAppIconPath() {
 
 // Maximum size of a file that may be added through the IPC bridge.
 const MAX_FILE_CONTENT_BYTES = 10 * 1024 * 1024;
+
+const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = channels;
 
 // Only text and binary payloads are accepted. Objects (or anything else) used
 // to be written as the literal string "{}" and silently corrupted the file.
@@ -173,17 +178,17 @@ async function setupIpcHandlers() {
 
     channelService.on('status', (data) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('channel:status', data);
+        mainWindow.webContents.send(IPC_CHANNELS.CHANNEL_STATUS, data);
       }
     });
 
     channelService.on('peer:connected', (data) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('peer:connected', data);
+        mainWindow.webContents.send(IPC_CHANNELS.PEER_CONNECTED, data);
       }
     });
 
-    handle('channel:list', async () => channelService.getStatusSnapshot());
+    handle(IPC_CHANNELS.CHANNEL_LIST, async () => channelService.getStatusSnapshot());
 
     function validateChannelPayload(payload, requiredFields) {
       if (!payload || typeof payload !== 'object') return 'Invalid payload';
@@ -201,7 +206,7 @@ async function setupIpcHandlers() {
       return null;
     }
 
-    handle('channel:create', async (event, { name, localDataFolder }) => {
+    handle(IPC_CHANNELS.CHANNEL_CREATE, async (event, { name, localDataFolder }) => {
       const validationError = validateChannelPayload({ name, localDataFolder }, ['name']);
       if (validationError) throw new Error(validationError);
       // The backend reports why a channel could not be created - the error
@@ -213,7 +218,7 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:join', async (event, { id, localDataFolder }) => {
+    handle(IPC_CHANNELS.CHANNEL_JOIN, async (event, { id, localDataFolder }) => {
       const validationError = validateChannelPayload({ id, localDataFolder }, ['id', 'localDataFolder']);
       if (validationError) throw new Error(validationError);
       const joined = await channelService.joinChannel(id, localDataFolder);
@@ -221,7 +226,7 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:leave', async (event, { id, deleteLocalData }) => {
+    handle(IPC_CHANNELS.CHANNEL_LEAVE, async (event, { id, deleteLocalData }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       // Leaving removes the channel from this machine. The user decides in
@@ -233,14 +238,14 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:delete', async (event, { id }) => {
+    handle(IPC_CHANNELS.CHANNEL_DELETE, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       await channelService.deleteChannel(id);
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:start', async (event, { id }) => {
+    handle(IPC_CHANNELS.CHANNEL_START, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       const started = await channelService.startChannel(id);
@@ -248,14 +253,14 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:stop', async (event, { id }) => {
+    handle(IPC_CHANNELS.CHANNEL_STOP, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       await channelService.stopChannel(id);
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:info', async (event, { id, limit }) => {
+    handle(IPC_CHANNELS.CHANNEL_INFO, async (event, { id, limit }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       return channelService.getChannelInfo(id, { limit });
@@ -265,7 +270,7 @@ async function setupIpcHandlers() {
     // The renderer never passes a path: it only selects which of the two
     // known folders of the channel should be opened, so it cannot use this
     // bridge to reach an arbitrary location of the file system.
-    handle('channel:openFolder', async (event, { id, target }) => {
+    handle(IPC_CHANNELS.CHANNEL_OPEN_FOLDER, async (event, { id, target }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       let folder = null;
@@ -281,13 +286,13 @@ async function setupIpcHandlers() {
       return true;
     });
 
-    handle('channel:clear', async (event, { id, clearType }) => {
+    handle(IPC_CHANNELS.CHANNEL_CLEAR, async (event, { id, clearType }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       await channelService.clearChannelData(id, clearType);
     });
 
-    handle('channel:addFile', async (event, { id, fileName, content }) => {
+    handle(IPC_CHANNELS.CHANNEL_ADD_FILE, async (event, { id, fileName, content }) => {
       const validationError = validateChannelPayload({ id, fileName }, ['id', 'fileName']);
       if (validationError) throw new Error(validationError);
       if (!isValidFileContent(content)) throw new Error('Invalid file content');
@@ -298,19 +303,19 @@ async function setupIpcHandlers() {
     // Restores the local copy of the channel content from the channel drive.
     // Only a reader has a drive to restore from - the backend rejects every
     // other role.
-    handle('channel:restore', async (event, { id }) => {
+    handle(IPC_CHANNELS.CHANNEL_RESTORE, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       return channelService.restoreFromDrive(id);
     });
 
-    handle('channel:getLocalPath', async (event, { id }) => {
+    handle(IPC_CHANNELS.CHANNEL_GET_LOCAL_PATH, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
       return channelService.getLocalPath(id);
     });
 
-    handle('dialog:selectFolder', async () => {
+    handle(IPC_CHANNELS.DIALOG_SELECT_FOLDER, async () => {
       const result = await dialog.showOpenDialog({
         properties: ['openDirectory', 'createDirectory'],
         title: 'Select Local Data Folder',
@@ -321,7 +326,7 @@ async function setupIpcHandlers() {
       return result.filePaths[0];
     });
 
-    handle('file:delete', async (event, { channelId, filePath }) => {
+    handle(IPC_CHANNELS.FILE_DELETE, async (event, { channelId, filePath }) => {
       const validationError = validateChannelPayload({ channelId, filePath }, ['channelId', 'filePath']);
       if (validationError) throw new Error(validationError);
       const localPath = channelService.getLocalPath(channelId);
@@ -339,20 +344,20 @@ async function setupIpcHandlers() {
       return true;
     });
 
-    handle('app:quit', async () => {
+    handle(IPC_CHANNELS.APP_QUIT, async () => {
       if (channelService) await channelService.close();
       app.quit();
     });
 
-    listen('renderer:log', (event, { level, args }) => {
+    listen(LOG_CHANNEL, (event, { level, args }) => {
       console.log(`[Renderer] [${level}]`, ...args);
     });
 
-    listen('minimize-window', () => {
+    listen(WINDOW_CHANNELS.MINIMIZE, () => {
       if (mainWindow) mainWindow.minimize();
     });
 
-    listen('maximize-window', () => {
+    listen(WINDOW_CHANNELS.MAXIMIZE, () => {
       if (mainWindow) {
         if (mainWindow.isMaximized()) {
           mainWindow.unmaximize();
@@ -362,7 +367,7 @@ async function setupIpcHandlers() {
       }
     });
 
-    listen('close-window', () => {
+    listen(WINDOW_CHANNELS.CLOSE, () => {
       if (mainWindow) mainWindow.close();
     });
   } catch (err) {

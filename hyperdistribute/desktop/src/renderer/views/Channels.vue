@@ -74,7 +74,7 @@
         <div class="ch-metrics">
           <div class="ch-metric"><span>Size</span><strong>{{ formatSize(ch.size) }}</strong></div>
           <div class="ch-metric"><span>Version</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
-          <div class="ch-metric"><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
+          <div class="ch-metric" title="The peers that are connected to this channel right now."><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
           <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
         </div>
 
@@ -213,7 +213,7 @@
                 <span>Drive version</span>
                 <strong>{{ channelInfoData.running ? channelInfoData.version : '—' }}</strong>
               </div>
-              <div class="info-metric">
+              <div class="info-metric" title="The peers that are connected to this channel right now.">
                 <span>Peers</span>
                 <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong>
               </div>
@@ -391,6 +391,7 @@ import { Modal, Toast } from 'bootstrap';
 import { useChannelStore, type ChannelInfo } from '../store/channel';
 import ChannelFileTreeNode from '../components/ChannelFileTreeNode.vue';
 import { buildFileTree, filterTreeEntries, countTree, resolveOwnership, type FileTreeNode } from '../lib/fileTree';
+import { IPC_CHANNELS } from '../lib/api';
 
 const store = useChannelStore();
 const showCreateModal = ref(false);
@@ -462,7 +463,7 @@ async function browseFolder(mode: 'create' | 'join') {
   const electron = (window as any).electron;
   if (!electron?.ipcRenderer) return;
   try {
-    const folder = await electron.ipcRenderer.invoke('dialog:selectFolder');
+    const folder = await electron.ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER);
     if (folder) {
       if (mode === 'create') {
         newChannel.value.localDataFolder = folder;

@@ -19,6 +19,10 @@ export interface TreeEntry {
   shared?: boolean;
 }
 
+// The ownership of an entry: is it part of the shared channel content, only
+// on this device, or can it not be told (the channel is stopped)?
+export type Ownership = 'shared' | 'local' | 'unknown';
+
 export interface FileTreeNode {
   // The name of this node - one path segment, not the full path.
   name: string;
@@ -34,6 +38,9 @@ export interface FileTreeNode {
   dirCount: number;
   // The summed size of all files below this node.
   totalSize: number;
+  // The ownership of this node. It is calculated once when the tree is built,
+  // so the render path never has to walk the subtree of a node again.
+  ownership?: Ownership;
 }
 
 interface InternalNode {
@@ -89,6 +96,9 @@ export function buildFileTree(entries: TreeEntry[]): FileTreeNode[] {
     if (isDirEntry) {
       const dir = ensureDir(siblings, leaf, parentPath);
       dir.isDir = true;
+      // The backend knows whether a folder is part of the shared content - the
+      // flag belongs to the folder and must not be lost.
+      if (typeof entry.shared === 'boolean') dir.shared = entry.shared;
       continue;
     }
     // A file that was already known as a folder stays a folder - that can
@@ -135,12 +145,18 @@ export function buildFileTree(entries: TreeEntry[]): FileTreeNode[] {
     };
   };
 
-  return Array.from(roots.values())
+  const roots2 = Array.from(roots.values())
     .map(toPublic)
     .sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
+
+  // The ownership of every node is calculated once, bottom-up. Doing it here
+  // keeps the render path free of recursive walks - the old implementation
+  // walked every subtree again for every node (2^depth calls for a deep tree).
+  assignOwnership(roots2);
+  return roots2;
 }
 
 // Keeps only the entries that match the filter. A folder is kept when its
@@ -176,28 +192,61 @@ export function countTree(nodes: FileTreeNode[]): { fileCount: number; dirCount:
   return { fileCount, dirCount, totalSize };
 }
 
-// The ownership of an entry: is it part of the shared channel content, only
-// on this device, or can it not be told (the channel is stopped)?
-export type Ownership = 'shared' | 'local' | 'unknown';
+// Calculates the ownership of every node of the tree in one bottom-up pass.
+// A node that knows its own flag (the backend reported it) keeps it, a file
+// without a flag is unknown, and a folder without a flag inherits the
+// ownership of its children - a local file wins over a shared one.
+function assignOwnership(nodes: FileTreeNode[]): void {
+  for (const node of nodes) {
+    if (node.children.length) assignOwnership(node.children);
+    if (typeof node.shared === 'boolean') {
+      node.ownership = node.shared ? 'shared' : 'local';
+      continue;
+    }
+    if (!node.isDir) {
+      node.ownership = 'unknown';
+      continue;
+    }
+    let hasLocal = false;
+    let hasShared = false;
+    for (const child of node.children) {
+      if (child.ownership === 'local') hasLocal = true;
+      else if (child.ownership === 'shared') hasShared = true;
+    }
+    node.ownership = hasLocal ? 'local' : hasShared ? 'shared' : 'unknown';
+  }
+}
 
+// The ownership of a node. The value is taken from the tree when it was built
+// by buildFileTree; for a node from somewhere else it is calculated with a
+// single memoized pass, so a deep tree cannot explode into 2^depth calls.
 export function resolveOwnership(node: FileTreeNode): Ownership {
-  // The backend knows the answer for every entry it reported.
-  if (typeof node.shared === 'boolean') return node.shared ? 'shared' : 'local';
-  if (!node.isDir) return 'unknown';
-  // A folder that was only created on the way to a file has no own flag -
-  // its children decide.
-  let hasLocal = false;
-  let hasShared = false;
-  const walk = (nodes: FileTreeNode[]) => {
-    for (const child of nodes) {
-      const state = resolveOwnership(child);
+  if (node.ownership) return node.ownership;
+
+  const memo = new WeakMap<FileTreeNode, Ownership>();
+  const visit = (current: FileTreeNode): Ownership => {
+    const cached = memo.get(current);
+    if (cached) return cached;
+    if (typeof current.shared === 'boolean') {
+      const own = current.shared ? 'shared' : 'local';
+      memo.set(current, own);
+      return own;
+    }
+    if (!current.isDir) {
+      memo.set(current, 'unknown');
+      return 'unknown';
+    }
+    let hasLocal = false;
+    let hasShared = false;
+    for (const child of current.children) {
+      const state = visit(child);
       if (state === 'local') hasLocal = true;
       else if (state === 'shared') hasShared = true;
-      walk(child.children);
     }
+    const own = hasLocal ? 'local' : hasShared ? 'shared' : 'unknown';
+    memo.set(current, own);
+    return own;
   };
-  walk(node.children);
-  if (hasLocal) return 'local';
-  if (hasShared) return 'shared';
-  return 'unknown';
+
+  return visit(node);
 }
