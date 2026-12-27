@@ -1,6 +1,6 @@
 {
   "name": "hyperdistribute-backend",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "main": "src/main.cjs",
   "author": "openroc",
   "description": "HyperDistribute P2P Channel Backend (TUI)",

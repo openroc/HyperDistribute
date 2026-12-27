@@ -46,10 +46,10 @@
         What is new in v{{ info.version || '—' }}
       </div>
       <ul class="about-list">
-        <li>The window is a fixed frame: the navigation bar stays where it is, only the content scrolls.</li>
-        <li>The vertical scrollbar of the content area is hidden - a thin indicator appears while the page is scrolled.</li>
-        <li>The channels are grouped by role and every channel can carry a short description.</li>
-        <li>A running channel reports the number of peers that are connected to it.</li>
+        <li>The About page shows the version, the license and the author of the build that is running.</li>
+        <li>The author is openroc - the same name in the repository and in the package manifests.</li>
+        <li>The license is Apache-2.0, matching the LICENSE file at the root of the repository.</li>
+        <li>The full license text ships with the installer and with the portable zip.</li>
       </ul>
     </section>
 

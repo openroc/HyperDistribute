@@ -268,7 +268,7 @@ renderer reads it through `api.app.version()`. The page therefore always shows
 the version of the build that is actually running. The same call reports the
 runtime (Electron / Chromium / Node.js / platform / architecture); the manifest
 is read from `app.getAppPath()`, which is inside the asar in a packaged build
-and read transparently by the file system of Electron. Current version: **1.0.1**.
+and read transparently by the file system of Electron. Current version: **1.0.2**.
 
 The scrollable areas inside the dialogs (the file trees) use a 6px thin
 scrollbar of the same look, built with `::-webkit-scrollbar`. The global
@@ -635,6 +635,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | `createChannel` no longer `rmSync`s the old storage when a name is reused (it is renamed aside) |
 | Extra | — | Chromium aborted when `HOME` pointed at an empty directory → `ensureHomeSkeleton()` creates the directory skeleton |
 | Extra | — | The IPC channel list was duplicated in three places → consolidated into `shared/channels.json`; the dead channels `config:get` / `config:set` / `peer:list` / `peer:disconnected` were removed |
+| Extra | — | v1.0.1: new About page (entry next to Channels in the top bar) and the `app:version` channel, the version is reported by the main process. v1.0.2: the author is now openroc and the license matches the root LICENSE (Apache-2.0); the license text ships with the installer |
 
 ---
 

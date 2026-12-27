@@ -403,7 +403,7 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 - 顶栏在 `Channels` 右侧多了一个 `About` 入口，点击进入 hash 路由 `/about`（`views/About.vue`）；当前所在页面的入口会高亮。
 - 页面上的版本号**不是写死在渲染层里的**：主进程新增 `app:version` 频道（白名单仍在 `shared/channels.json` 这一个来源里），返回 `app.getVersion()` 以及 `package.json` 里的 description / license / author，渲染层通过 `api.app.version()` 读取。因此显示的永远是**正在运行的那个构建**的版本，改版本号只需要改 `package.json`。
 - 同一个频道顺带返回运行时信息（Electron / Chromium / Node.js / 平台 / 架构），主进程读的是 `app.getAppPath()` 下的 `package.json`——打包后它在 asar 里，Electron 的文件系统会透明地读出来。
-- 当前版本：**1.0.1**（`package.json`、`backend/package.json` 与工作区 lockfile 同步）。
+- 当前版本：**1.0.2**（`package.json`、`backend/package.json` 与工作区 lockfile 同步）。
 
 ### 5.10 窗口是固定框架（顶栏不随页面滚动）
 
@@ -617,6 +617,7 @@ start <id>
 | 额外 | — | HOME 指向空目录时 Chromium 启动即崩 → `ensureHomeSkeleton()` 预建目录骨架 |
 | 额外 | — | IPC 频道名单三处重复定义 → 收敛到 `shared/channels.json` 单一来源，删除 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 死频道 |
 | 额外 | — | v1.0.1：新增 About 页面（顶栏 `Channels` 右侧入口）与 `app:version` 频道，版本号由主进程上报；版本号统一升到 1.0.1 |
+| 额外 | — | v1.0.2：作者名改为 openroc；许可与仓库根 LICENSE 对齐为 Apache-2.0，并把许可正文随安装包分发 |
 
 ---
 
