@@ -12,12 +12,18 @@ headless machines, and an **Electron desktop GUI** for day-to-day use.
 
 ---
 
-## Screenshot
+## Screenshots
 
-![HyperDistribute desktop app — channel table with live status](screenshots/Screenshot-hyper-distribute.jpg)
+**Writer** — the machine that publishes the channel:
 
-*The desktop app: every channel with its role, live status, mirrored size, drive
-version and peer count, plus per-channel actions.*
+![HyperDistribute desktop app in writer mode — a running channel with the WRITER role, mirrored size, drive version, peer count and per-channel actions](screenshots/hd-main-writer.jpg)
+
+**Reader** — a machine subscribed to the same channel:
+
+![HyperDistribute desktop app in reader mode — a running channel with the READER role, the same mirrored size and drive version, and its own local sync folder](screenshots/hd-main-reader.jpg)
+
+*The same channel seen from both ends: the writer pushes changes into the shared
+drive, every reader mirrors them down into its own folder.*
 
 ---
 
@@ -223,6 +229,7 @@ All state lives under `~/.hyperdistribute/`:
 ```
 docs/                       # architecture documentation
 screenshots/                # images used by this README
+donations/                  # donation QR codes (ETH / BTC)
 hyperdistribute/            # application code (npm workspaces root)
 ├── backend/                  # Node.js core + terminal UI
 │   └── src/
@@ -348,3 +355,26 @@ The current implementation has a few rough edges, documented in detail in
 ## License
 
 MIT
+
+---
+
+## Sponsor
+
+HyperDistribute is free and open source. If it saved you time or bandwidth, a
+small donation helps keep it maintained.
+
+**Ethereum (ETH)**
+
+![Ethereum donation QR code](donations/eth.jpg)
+
+```
+0x613ec1cF6988f6B7Cb358C5D8B17ee65316a7DF5
+```
+
+**Bitcoin (BTC)**
+
+![Bitcoin donation QR code](donations/btc.jpg)
+
+```
+bc1qsw8t3a9qccnelhgs58m7wl2zntxc2fy8haw5fz
+```
