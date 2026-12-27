@@ -332,7 +332,7 @@
                       <div class="d-flex gap-2 align-items-center flex-shrink-0">
                         <button v-if="isReaderChannel"
                                 class="btn btn-outline-info btn-sm"
-                                :disabled="!canRestoreFromDrive || restoring"
+                                :disabled="!canRestoreFromDrive || restoring || confirmDialogOpen"
                                 :title="restoreFromDriveHint"
                                 @click="confirmRestoreFromDrive">
                           <i class="bi bi-cloud-arrow-down"></i> Restore from drive
@@ -420,6 +420,9 @@ const infoLimit = ref(100);
 
 // Track cleanup functions
 const openModals: HTMLElement[] = [];
+// True while a confirmation dialog is open. The actions that would start a
+// second one (like the restore from the drive) are disabled in that time.
+const confirmDialogOpen = ref(false);
 let listenStatusCleanup: (() => void) | null = null;
 // A single bootstrap instance is enough - creating a new one for every open
 // would pile up listeners on the same element.
@@ -548,22 +551,33 @@ function confirmAction(
   openModals.push(modalEl);
   const modal = new Modal(modalEl);
   const yesBtn = modalEl.querySelector(`#${modalId}-yes`) as HTMLButtonElement;
-  yesBtn.addEventListener('click', () => {
+  const altBtn = onConfirmAlt && safeAltLabel
+    ? (modalEl.querySelector(`#${modalId}-alt`) as HTMLButtonElement)
+    : null;
+
+  // A second click must not run the action twice: the buttons are disabled
+  // before the action starts and the dialog only reacts once.
+  let taken = false;
+  const runOnce = (action: () => void) => {
+    if (taken) return;
+    taken = true;
+    yesBtn.disabled = true;
+    if (altBtn) altBtn.disabled = true;
     modal.hide();
-    onConfirm();
-  });
-  if (onConfirmAlt && safeAltLabel) {
-    const altBtn = modalEl.querySelector(`#${modalId}-alt`) as HTMLButtonElement;
-    altBtn.addEventListener('click', () => {
-      modal.hide();
-      onConfirmAlt();
-    });
+    action();
+  };
+
+  yesBtn.addEventListener('click', () => runOnce(onConfirm));
+  if (altBtn && onConfirmAlt) {
+    altBtn.addEventListener('click', () => runOnce(onConfirmAlt));
   }
   modalEl.addEventListener('hidden.bs.modal', () => {
+    confirmDialogOpen.value = false;
     if (modalEl.parentNode) document.body.removeChild(modalEl);
     const idx = openModals.indexOf(modalEl);
     if (idx > -1) openModals.splice(idx, 1);
   });
+  confirmDialogOpen.value = true;
   modal.show();
 }
 
@@ -940,11 +954,14 @@ async function openFolder(target: 'local' | 'storage') {
 // Restores the local copy of the channel content from the channel drive.
 async function confirmRestoreFromDrive() {
   if (!channelInfoData.value) return;
+  // A restore that is already running must not be started a second time.
+  if (restoring.value || confirmDialogOpen.value) return;
   const id = channelInfoData.value.id;
   confirmAction(
     'Restore from drive',
     'Downloads the shared content of the channel into the local folder of this device.\n\nFiles that were deleted locally come back. Local changes to a shared file are overwritten by the content of the channel.',
     async () => {
+      if (restoring.value) return;
       restoring.value = true;
       try {
         const result = await store.restoreFromDrive(id);

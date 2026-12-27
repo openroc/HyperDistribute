@@ -5,7 +5,8 @@ const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron');
 // The channel names are shared with the preload bridge and the renderer.
 // The file is bundled into the main process, so the values are inlined.
 import channels from '../../../../shared/channels.json';
-const { join, resolve, isAbsolute } = require('path');
+import { isAppUrl, isTrustedSender } from './trust.js';
+const { join, isAbsolute } = require('path');
 const fs = require('fs');
 
 // Chromium derives its roaming app-data directory from the user's home
@@ -32,12 +33,18 @@ function ensureHomeSkeleton() {
 }
 ensureHomeSkeleton();
 
-// Checks that targetPath is really inside basePath (a plain startsWith check
-// would also accept "C:\data-other" for the base "C:\data").
-function isPathInside(basePath, targetPath) {
-  const resolvedBase = resolve(basePath);
-  const resolvedTarget = resolve(targetPath);
-  return resolvedTarget.startsWith(resolvedBase + require('path').sep);
+// The URLs the application itself uses.
+//
+// A renderer that was hijacked - a remote page that was loaded into the
+// window, a frame with a foreign origin - must not be able to use the IPC
+// bridge. The rules live in trust.js (they are covered by the unit tests).
+function isTrustedAppUrl(url) {
+  return isAppUrl(url, { isDev, appPath: app.getAppPath() });
+}
+
+// Only the window of the application itself may talk to the main process.
+function isTrustedIpcSender(event) {
+  return isTrustedSender(event, { isDev, appPath: app.getAppPath(), mainWindow });
 }
 
 const isDev = !app.isPackaged;
@@ -121,18 +128,48 @@ const channelServicePath = resolveChannelServicePath();
 
 let mainWindow = null;
 let channelService = null;
+// The promise of the shutdown - it makes sure that the service is closed
+// exactly once, even when several exit paths run at the same time.
+let closingPromise = null;
+
+// Closes the channel service. A failing close() must not keep the app
+// alive: the channels are stopped anyway, the error is only reported.
+async function closeService() {
+  if (!channelService) return;
+  if (!closingPromise) {
+    closingPromise = (async () => {
+      try {
+        await channelService.close();
+      } catch (err) {
+        console.error('[electron.js] Closing the channel service failed:', err && err.message ? err.message : err);
+      }
+    })();
+  }
+  return closingPromise;
+}
 
 // Registering the same channel twice throws, so every registration first
 // removes a possibly existing handler/listener. This keeps setupIpcHandlers()
 // re-runnable (needed when the app is revived on macOS).
+//
+// Every call is checked: only the window of the application itself may use
+// the bridge (see isTrustedIpcSender).
 function handle(channel, fn) {
   ipcMain.removeHandler(channel);
-  ipcMain.handle(channel, fn);
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error(`Rejected an IPC call on "${channel}" from an unknown sender.`);
+    }
+    return fn(event, ...args);
+  });
 }
 
 function listen(channel, fn) {
   ipcMain.removeAllListeners(channel);
-  ipcMain.on(channel, fn);
+  ipcMain.on(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event)) return;
+    fn(event, ...args);
+  });
 }
 
 function createWindow() {
@@ -161,6 +198,16 @@ function createWindow() {
       console.error('[electron.js] Failed to load production build:', err.message);
     });
   }
+
+  // The window only ever shows the application itself: a link to another page
+  // must not replace it and a second window must not be opened.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isTrustedAppUrl(url)) {
+      event.preventDefault();
+      console.error(`[electron.js] Blocked a navigation to ${url}`);
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -329,23 +376,18 @@ async function setupIpcHandlers() {
     handle(IPC_CHANNELS.FILE_DELETE, async (event, { channelId, filePath }) => {
       const validationError = validateChannelPayload({ channelId, filePath }, ['channelId', 'filePath']);
       if (validationError) throw new Error(validationError);
-      const localPath = channelService.getLocalPath(channelId);
-      if (!localPath) throw new Error('Channel not found');
-      const fullPath = resolve(localPath, filePath);
-      if (!isPathInside(localPath, fullPath)) {
-        throw new Error('Invalid path');
-      }
-      const stat = fs.statSync(fullPath);
-      if (stat.isDirectory()) {
-        fs.rmSync(fullPath, { recursive: true, force: true });
-      } else {
-        fs.unlinkSync(fullPath);
+      // The backend knows the local folder of the channel and checks the path
+      // twice: lexically and with the real path (a link that points outside
+      // of the folder is rejected).
+      const result = channelService.deleteLocalFile(channelId, filePath);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not delete "${filePath}"`);
       }
       return true;
     });
 
     handle(IPC_CHANNELS.APP_QUIT, async () => {
-      if (channelService) await channelService.close();
+      await closeService();
       app.quit();
     });
 
@@ -396,6 +438,16 @@ app.on('window-all-closed', async () => {
     // closed; the window can be reopened from the Dock.
     return;
   }
-  if (channelService) await channelService.close();
+  await closeService();
   app.quit();
+});
+
+// The service is closed before the app goes away - no matter which way the
+// application is left. The quit is delayed until the service is closed: the
+// storage of a running channel is locked while the channel runs, so it has to
+// be released before the process ends.
+app.on('before-quit', (event) => {
+  if (!channelService || closingPromise) return;
+  event.preventDefault();
+  closeService().finally(() => app.quit());
 });

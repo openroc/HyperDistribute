@@ -1,7 +1,7 @@
 // backend/src/lib/channel.js
 
 const fs = require('fs');
-const { join, dirname } = require('path');
+const { join, dirname, resolve } = require('path');
 const { EventEmitter } = require('events');
 
 const Hyperdrive = require('hyperdrive');
@@ -338,7 +338,14 @@ class ChannelService extends EventEmitter {
         }
       }
     }
-    saveConfig(this.cfg);
+    // The configuration is written on the way out. A failing write (a full
+    // disk, a read-only profile) must not stop the shutdown - the caller
+    // would never get to quit the application.
+    try {
+      saveConfig(this.cfg);
+    } catch (err) {
+      this.log('Could not save the configuration:', err.message);
+    }
 
     for (const [, watcher] of this.autoSyncWatches) {
       try {
@@ -1742,6 +1749,73 @@ class ChannelService extends EventEmitter {
   getStoragePath(id) {
     if (!this.instances.has(id)) return null;
     return this.instances.get(id).storage;
+  }
+
+  // Deletes a file or a folder of the local folder of a channel.
+  //
+  // The path is checked twice: lexically (no "..", no absolute path) and
+  // physically (the real path of the target has to stay inside the real path
+  // of the channel folder). A link or a junction that points somewhere else
+  // passes the first check and fails the second one - that is the difference
+  // between "the name looks harmless" and "the file really is inside".
+  //
+  // The entry that is deleted is always the one that was asked for: a link is
+  // removed itself, the file it points to is not touched.
+  deleteLocalFile(channelId, filePath) {
+    const inst = this.instances.get(channelId);
+    if (!inst) {
+      return { ok: false, error: `Channel "${channelId}" does not exist.` };
+    }
+    const localFolder = inst.localDataFolder;
+    if (!localFolder) {
+      return { ok: false, error: 'The channel has no local folder.' };
+    }
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { ok: false, error: 'No file was given.' };
+    }
+
+    const target = resolve(localFolder, filePath);
+    if (!isPathInside(localFolder, target)) {
+      return { ok: false, error: 'The path is outside of the local folder of the channel.' };
+    }
+
+    // The real path of the folder and of the target: a link that leaves the
+    // folder is resolved here and rejected.
+    let realBase;
+    try {
+      realBase = fs.realpathSync(localFolder);
+    } catch (err) {
+      return { ok: false, error: `The local folder is not readable: ${err.message}` };
+    }
+    let realTarget;
+    try {
+      realTarget = fs.realpathSync(target);
+    } catch (err) {
+      if (err.code === 'ENOENT') {
+        return { ok: false, error: 'The file does not exist.' };
+      }
+      return { ok: false, error: `The file cannot be read: ${err.message}` };
+    }
+    if (!isPathInside(realBase, realTarget)) {
+      return { ok: false, error: 'The path is outside of the local folder of the channel.' };
+    }
+
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isDirectory()) {
+        fs.rmSync(target, { recursive: true, force: true });
+      } else {
+        // A link is removed itself - rmSync does not follow it.
+        fs.rmSync(target, { force: true });
+      }
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        return { ok: false, error: `The file could not be deleted: ${err.message}` };
+      }
+    }
+
+    this.log(`Deleted "${filePath}" from the local folder of channel "${channelId}".`);
+    return { ok: true };
   }
 
   async addFile(id, fileName, content) {
