@@ -8,6 +8,73 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>HyperDistribute</title>
+  <style>
+    /* Readability overrides for the dark theme.
+       Bootstrap hardcodes a few light-theme colors (outline buttons, badges)
+       that stay below the 4.5:1 contrast ratio on the #212529 background, so
+       the text is hard to read. The overrides below are global on purpose:
+       they also apply to the channel info modal and the file tree. */
+    body .navbar .nav-link {
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    body .navbar .nav-link:hover,
+    body .navbar .nav-link:focus,
+    body .navbar .nav-link.router-link-active {
+      color: #fff;
+    }
+
+    body .btn-outline-danger {
+      --bs-btn-color: #ff8080;
+      --bs-btn-border-color: #ff8080;
+      --bs-btn-hover-color: #fff;
+      --bs-btn-hover-bg: #dc3545;
+      --bs-btn-hover-border-color: #dc3545;
+      --bs-btn-active-color: #fff;
+      --bs-btn-active-bg: #dc3545;
+      --bs-btn-active-border-color: #dc3545;
+      --bs-btn-disabled-color: #ff8080;
+      --bs-btn-disabled-border-color: #ff8080;
+      --bs-btn-disabled-bg: transparent;
+    }
+
+    body .btn-outline-secondary {
+      --bs-btn-color: #adb5bd;
+      --bs-btn-border-color: #6c757d;
+      --bs-btn-hover-color: #fff;
+      --bs-btn-hover-bg: #5c636a;
+      --bs-btn-hover-border-color: #5c636a;
+      --bs-btn-active-color: #fff;
+      --bs-btn-active-bg: #5c636a;
+      --bs-btn-active-border-color: #5c636a;
+      --bs-btn-disabled-color: #adb5bd;
+      --bs-btn-disabled-border-color: #6c757d;
+      --bs-btn-disabled-bg: transparent;
+    }
+
+    body .badge.bg-info {
+      background-color: #0b7285 !important;
+      color: #fff !important;
+    }
+
+    body .badge.bg-success {
+      background-color: #146c43 !important;
+      color: #fff !important;
+    }
+
+    body .badge.bg-secondary {
+      background-color: #495057 !important;
+      color: #fff !important;
+    }
+
+    /* The "unknown" badge uses a light background with muted text, which is
+       unreadable once the dark theme is active. */
+    body .badge.bg-light {
+      background-color: #495057 !important;
+      color: #fff !important;
+      border-color: rgba(255, 255, 255, 0.25) !important;
+    }
+  </style>
 </head>
 <body class="bg-dark text-light">
   <div id="app"></div>
