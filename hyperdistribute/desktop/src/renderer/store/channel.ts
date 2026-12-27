@@ -99,10 +99,12 @@ export const useChannelStore = defineStore('channel', () => {
     channels.value = result as ChannelInfo[];
   }
 
-  async function leaveChannel(id: string) {
+  // Leaves a reader channel. The channel is removed from this machine; the
+  // local copy of the content is only deleted when the user asks for it.
+  async function leaveChannel(id: string, deleteLocalData = false) {
     const electron = getElectron();
     if (!electron) throw new Error('IPC not available');
-    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id });
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id, deleteLocalData });
     channels.value = result as ChannelInfo[];
   }
 

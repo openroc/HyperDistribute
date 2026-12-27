@@ -183,31 +183,6 @@ async function setupIpcHandlers() {
       }
     });
 
-    // Leaving a reader channel: the user decides what happens with the data.
-    channelService.on('leave:confirm', async (data) => {
-      try {
-        const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'question',
-          buttons: ['Leave, keep local data', 'Leave and delete local data', 'Cancel'],
-          defaultId: 0,
-          cancelId: 2,
-          title: 'Leave channel',
-          message: `Leave channel "${data.name}"?`,
-          detail: `Storage: ${data.storage}\nLocal data: ${data.localDataFolder}`,
-        });
-
-        if (response === 2) return;
-
-        // Stop first: the storage is locked while the channel is running.
-        await channelService.stopChannel(data.id);
-        if (response === 1) {
-          await channelService.clearChannelData(data.id, 'local');
-        }
-      } catch (err) {
-        console.error('[electron.js] leave failed:', err.message);
-      }
-    });
-
     handle('channel:list', async () => channelService.getStatusSnapshot());
 
     function validateChannelPayload(payload, requiredFields) {
@@ -229,7 +204,12 @@ async function setupIpcHandlers() {
     handle('channel:create', async (event, { name, localDataFolder }) => {
       const validationError = validateChannelPayload({ name, localDataFolder }, ['name']);
       if (validationError) throw new Error(validationError);
-      await channelService.createChannel(name, localDataFolder);
+      // The backend reports why a channel could not be created - the error
+      // must reach the user instead of being swallowed.
+      const result = await channelService.createChannel(name, localDataFolder);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not create channel "${name}"`);
+      }
       return channelService.getStatusSnapshot();
     });
 
@@ -241,10 +221,15 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
-    handle('channel:leave', async (event, { id }) => {
+    handle('channel:leave', async (event, { id, deleteLocalData }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
-      await channelService.leaveChannel(id);
+      // Leaving removes the channel from this machine. The user decides in
+      // the UI whether the local copy of the content is deleted as well.
+      const result = await channelService.leaveChannelNow(id, !!deleteLocalData);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not leave channel "${id}"`);
+      }
       return channelService.getStatusSnapshot();
     });
 

@@ -54,6 +54,170 @@ function isPathInside(basePath, targetPath) {
   return resolvedTarget.startsWith(resolvedBase + require('path').sep);
 }
 
+// Splits a key into its path segments and removes "." and "..".
+// Returns null when the key escapes the root.
+function splitKeySegments(key) {
+  const segments = String(key == null ? '' : key).split(/[\\/]+/);
+  const stack = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') {
+      // A key that walks above the root is not allowed at all.
+      if (stack.length === 0) return null;
+      stack.pop();
+      continue;
+    }
+    stack.push(segment);
+  }
+  return stack;
+}
+
+// The absolute path of a key inside a root folder.
+// Returns null when the key would end up outside of the root.
+function resolveKeyInside(root, key) {
+  const rootPath = require('path').resolve(root);
+  const segments = splitKeySegments(key);
+  if (!segments || segments.length === 0) return null;
+  const target = require('path').join(rootPath, ...segments);
+  if (!isPathInside(rootPath, target)) return null;
+  return target;
+}
+
+// Checks whether a symlink target stays inside the root folder.
+//
+// A linkname that starts with "/" is relative to the root of the drive (the
+// convention of localdrive). Everything else points to an arbitrary place on
+// the machine and is therefore refused - a peer must not be able to make the
+// sync create a link to e.g. "C:/Windows/System32".
+// The returned value is the linkname in the root relative form ("/a/b").
+function resolveLinkInside(root, linkname) {
+  if (typeof linkname !== 'string' || !linkname) return null;
+  const raw = linkname.replace(/\\/g, '/');
+  if (!raw.startsWith('/')) return null;
+  const segments = splitKeySegments(raw);
+  if (!segments || segments.length === 0) return null;
+  return '/' + segments.join('/');
+}
+
+// The real path of a directory, or the path itself when it does not exist.
+function realPathOrSelf(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch (_) {
+    return require('path').resolve(target);
+  }
+}
+
+// Protects a local drive folder against symlink attacks.
+//
+// A peer that may write into the channel drive can plant an entry with a
+// "linkname". The reader would materialise that link and a later file with
+// the same key would be written *through* the link - outside of the folder.
+// The guard therefore refuses every link that leaves the folder and removes
+// an already existing link before a file is written.
+function guardLocalDrive(local, root, log) {
+  const rootPath = require('path').resolve(root);
+  const logWarn = (message) => {
+    if (typeof log === 'function') log(message);
+  };
+
+  // Makes sure that a directory inside the root is a real directory inside
+  // the root - a link to somewhere else is not allowed.
+  const assertDirInside = (dir) => {
+    const rootReal = realPathOrSelf(rootPath);
+    const dirReal = realPathOrSelf(dir);
+    if (dirReal !== rootReal && !dirReal.startsWith(rootReal + require('path').sep)) {
+      throw new Error(`Refused to write outside of the channel folder: ${dirReal}`);
+    }
+  };
+
+  // Creates the missing directories of a path and verifies that they are
+  // inside the root. The check happens before the directories are created,
+  // so a link to another folder cannot be used to create files there.
+  const ensureDirInside = (dir) => {
+    const missing = [];
+    let current = dir;
+    while (!fs.existsSync(current)) {
+      const parent = require('path').dirname(current);
+      if (parent === current) break;
+      missing.push(current);
+      current = parent;
+    }
+    assertDirInside(current);
+    if (missing.length > 0) {
+      fs.mkdirSync(dir, { recursive: true });
+      assertDirInside(dir);
+    }
+  };
+
+  const originalSymlink = local.symlink.bind(local);
+  local.symlink = async (key, linkname) => {
+    const safeLink = resolveLinkInside(rootPath, linkname);
+    if (!safeLink) {
+      logWarn(`  refused a link outside of the channel folder: ${key} -> ${linkname}`);
+      return;
+    }
+    try {
+      await originalSymlink(key, safeLink);
+    } catch (err) {
+      // A link that cannot be created (Windows needs the right privilege for
+      // file links) must not break the whole mirror.
+      logWarn(`  could not create the link ${key}: ${err.message}`);
+    }
+  };
+
+  const originalCreateWriteStream = local.createWriteStream.bind(local);
+  local.createWriteStream = (key, opts) => {
+    const filename = resolveKeyInside(rootPath, key);
+    if (!filename) {
+      throw new Error(`Refused a file outside of the channel folder: ${key}`);
+    }
+    const dir = require('path').dirname(filename);
+    ensureDirInside(dir);
+    assertDirInside(dir);
+    try {
+      // An existing link at the target would make the write follow it and
+      // change a file outside of the folder. The link is removed, the file is
+      // created again as a regular file.
+      const stat = fs.lstatSync(filename);
+      if (stat.isSymbolicLink()) fs.unlinkSync(filename);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    return originalCreateWriteStream(key, opts);
+  };
+
+  return local;
+}
+
+// Windows reserves a few names for its devices - they can never be used as
+// a folder name.
+const RESERVED_CHANNEL_NAMES = new Set([
+  'con', 'prn', 'aux', 'nul',
+  'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
+  'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
+]);
+
+// Checks a channel name. The name becomes a folder name below the data
+// directory, so it must not be able to escape it.
+// Returns null when the name is valid, otherwise the reason.
+function validateChannelName(name) {
+  if (typeof name !== 'string') return 'The channel name is missing.';
+  const trimmed = name.trim();
+  if (!trimmed) return 'The channel name must not be empty.';
+  if (trimmed.length > 64) return 'The channel name must not be longer than 64 characters.';
+  if (/[\\/:*?"<>|]/.test(trimmed)) {
+    return 'The channel name must not contain any of these characters: \\ / : * ? " < > |';
+  }
+  if (/[\x00-\x1f]/.test(trimmed)) return 'The channel name must not contain control characters.';
+  if (trimmed === '.' || trimmed === '..') return 'The channel name must not be "." or "..".';
+  if (/[ .]$/.test(trimmed)) return 'The channel name must not end with a space or a dot.';
+  if (RESERVED_CHANNEL_NAMES.has(trimmed.toLowerCase())) {
+    return `"${trimmed}" is a reserved device name and cannot be used.`;
+  }
+  return null;
+}
+
 // Removes everything inside a directory but keeps the directory itself.
 function clearDirectoryContents(dir) {
   if (!dir || !fs.existsSync(dir)) return;
@@ -85,6 +249,8 @@ class ChannelService extends EventEmitter {
 
     this.instances = new Map();
     this.autoSyncWatches = new Map();
+    // The starts of a channel are serialized: { channelId: Promise }.
+    this.startChains = new Map();
     this.statusTimer = null;
     this.sizeCache = new Map(); // { channelId: { size, timestamp } }
     // The scan of the drive is expensive for large channels and the dialog
@@ -195,6 +361,10 @@ class ChannelService extends EventEmitter {
   async _stopChannelSafely(id) {
     if (!this.instances.has(id)) return;
     const inst = this.instances.get(id);
+
+    // A start that is still running becomes invalid: it must not report a
+    // running channel after the channel was stopped.
+    inst.runToken = (inst.runToken || 0) + 1;
 
     if (this.autoSyncWatches.has(id)) {
       const w = this.autoSyncWatches.get(id);
@@ -356,42 +526,57 @@ class ChannelService extends EventEmitter {
   // ========== Channel CRUD ==========
 
   async createChannel(name, localDataFolder) {
-    if (!name) {
-      this.log('create <name> [localDataFolder]');
-      return;
+    const channelName = typeof name === 'string' ? name.trim() : '';
+    // The name is used as a folder name below the data directory - it must
+    // not be able to point somewhere else.
+    const nameError = validateChannelName(channelName);
+    if (nameError) {
+      this.log(`createChannel rejected: ${nameError}`);
+      return { ok: false, error: nameError };
     }
 
-    // Check in-memory instances first
-    for (const [, inst] of this.instances) {
-      if (inst.name === name) {
-        this.log(`Channel "${name}" already exists.`);
-        return;
+    // A channel with the same name is replaced. The old instance is stopped
+    // and its storage is kept (renamed aside) instead of being deleted:
+    // creating a same-name channel must never destroy the previous channel's
+    // data irrecoverably. The kept path is logged for recovery.
+    const sameNameIds = [];
+    for (const [id, inst] of this.instances) {
+      if (inst.name === channelName) sameNameIds.push(id);
+    }
+    for (const [configId, configInfo] of Object.entries(this.cfg.channels)) {
+      if (configInfo.name === channelName && !sameNameIds.includes(configId)) {
+        sameNameIds.push(configId);
       }
     }
 
-    // Check config for the same name. The old entry is replaced so the new channel
-    // can take the name, but its storage is kept (renamed aside) instead of being
-    // deleted: creating a same-name channel must never destroy the previous
-    // channel's data irrecoverably. The kept path is logged for recovery.
-    for (const [configId, configInfo] of Object.entries(this.cfg.channels)) {
-      if (configInfo.name === name) {
-        this.log(`Found old config for channel "${name}", replacing it (old storage is kept).`);
-        if (configInfo.storage && fs.existsSync(configInfo.storage)) {
-          const kept = `${configInfo.storage}.replaced-${Date.now()}`;
-          try {
-            fs.renameSync(configInfo.storage, kept);
-            this.log(`Old storage of channel "${name}" kept at ${kept}`);
-          } catch (err) {
-            this.log(`Could not move old storage of channel "${name}" aside (${err.message}). It was left in place, not deleted.`);
-          }
+    for (const oldId of sameNameIds) {
+      const oldInst = this.instances.get(oldId);
+      const oldConfig = this.cfg.channels[oldId];
+      if (oldInst) {
+        await this._stopChannelSafely(oldId);
+      }
+      const oldStorage = (oldInst && oldInst.storage) || (oldConfig && oldConfig.storage);
+      if (oldStorage && fs.existsSync(oldStorage)) {
+        const kept = `${oldStorage}.replaced-${Date.now()}`;
+        try {
+          fs.renameSync(oldStorage, kept);
+          this.log(`Old storage of channel "${channelName}" kept at ${kept}`);
+        } catch (err) {
+          this.log(`Could not move old storage of channel "${channelName}" aside (${err.message}). It was left in place, not deleted.`);
         }
-        delete this.cfg.channels[configId];
-        break;
+      }
+      if (oldInst) {
+        this.instances.delete(oldId);
+        this._resetManifest(oldId);
+      }
+      delete this.cfg.channels[oldId];
+      if (this.cfg.default_channel_id === oldId) {
+        this.cfg.default_channel_id = null;
       }
     }
 
     if (!localDataFolder) {
-      localDataFolder = join(this.dataPath, name);
+      localDataFolder = join(this.dataPath, channelName);
     } else {
       // Sanitize user-provided localDataFolder
       if (!require('path').isAbsolute(localDataFolder)) {
@@ -400,8 +585,9 @@ class ChannelService extends EventEmitter {
         localDataFolder = require('path').resolve(localDataFolder);
         // Only check boundary for relative paths (security: prevent ../ traversal)
         if (!isPathInside(this.dataPath, localDataFolder)) {
-          this.log(`localDataFolder must be inside ${this.dataPath}`);
-          return;
+          const error = `The local data folder must be inside ${this.dataPath}`;
+          this.log(error);
+          return { ok: false, error };
         }
       } else {
         // Absolute path: use as-is (user explicitly chose this location)
@@ -424,7 +610,7 @@ class ChannelService extends EventEmitter {
       await corestore.close();
 
       this.cfg.channels[channelId] = {
-        name,
+        name: channelName,
         key: channelId,
         role: CHANNEL_ROLE.WRITER,
         storage: storageFolder,
@@ -440,7 +626,7 @@ class ChannelService extends EventEmitter {
       this.instances.set(channelId, {
         status: CHANNEL_STATUS.STOPPED,
         id: channelId,
-        name,
+        name: channelName,
         role: CHANNEL_ROLE.WRITER,
         key: channelId,
         storage: storageFolder,
@@ -454,15 +640,18 @@ class ChannelService extends EventEmitter {
         startTime: null,
       });
 
-      this.log(`Created channel: ${name} (${channelId})`);
+      this.log(`Created channel: ${channelName} (${channelId})`);
       this.log(`  storage: ${storageFolder}`);
       this.log(`  local: ${localDataFolder}`);
       this.log(`  role: writer`);
       if (channelId === this.cfg.default_channel_id) {
         this.log(`  (set as default channel)`);
       }
+      return { ok: true, id: channelId };
     } catch (err) {
-      this.log(`Failed to create channel ${name}:`, err.message);
+      const error = `Failed to create channel "${channelName}": ${err.message}`;
+      this.log(error);
+      return { ok: false, error };
     }
   }
 
@@ -495,6 +684,36 @@ class ChannelService extends EventEmitter {
   }
 
   async startChannel(id) {
+    // The starts of one channel are serialized: two concurrent starts would
+    // open the same storage twice and both would report a running channel.
+    const previous = this.startChains.get(id) || Promise.resolve();
+    const run = () => this._startChannelNow(id);
+    const chain = previous.then(run, run);
+    const tracked = chain.then(() => { }, () => { });
+    this.startChains.set(id, tracked);
+    tracked.then(() => {
+      if (this.startChains.get(id) === tracked) this.startChains.delete(id);
+    });
+    return chain;
+  }
+
+  // Waits for a start that is still running.
+  //
+  // A stop that arrives while the channel is starting must not be lost: the
+  // stop is executed *after* the start, so the channel really ends in the
+  // stopped state and can never report a running channel afterwards.
+  async _awaitStartChain(id) {
+    const chain = this.startChains.get(id);
+    if (!chain) return;
+    try { await chain; } catch (_) { }
+  }
+
+  // The real start of a channel.
+  //
+  // The start runs with a token: a stop during the start invalidates the
+  // token and the start gives up instead of reporting a running channel that
+  // was stopped in the meantime.
+  async _startChannelNow(id) {
     if (!this.instances.has(id)) {
       this.log(`Channel "${id}" does not exist.`);
       return false;
@@ -513,6 +732,11 @@ class ChannelService extends EventEmitter {
       await new Promise(r => setTimeout(r, 500));
     }
 
+    // A new token: everything that is still running from an older attempt
+    // becomes invalid.
+    const token = (inst.runToken || 0) + 1;
+    inst.runToken = token;
+
     inst.status = CHANNEL_STATUS.STARTING;
     // The drive of the previous run is gone - the cached scan must not be
     // reused for the new one.
@@ -521,9 +745,9 @@ class ChannelService extends EventEmitter {
     try {
       if (inst.role === CHANNEL_ROLE.READER) {
         const folder = inst.localDataFolder || join(this.dataPath, `reader_${id.slice(0, 8)}`);
-        await this._runReader(id, folder);
+        await this._runReader(id, folder, token);
       } else {
-        await this._runWriter(id);
+        await this._runWriter(id, token);
       }
 
       this.log(`Channel "${inst.name}" started successfully.`);
@@ -535,7 +759,11 @@ class ChannelService extends EventEmitter {
       await this._stopChannelSafely(id);
       inst.status = CHANNEL_STATUS.STOPPED;
 
-      if (isStorageLockError(err)) {
+      if (err && err.aborted) {
+        // The channel was stopped while it was starting - that is not an
+        // error, the user asked for it.
+        this.log(`Start of channel "${inst.name}" was cancelled.`);
+      } else if (isStorageLockError(err)) {
         // Another process uses the same storage. This is a normal condition:
         // keep the data and the config, only report the problem.
         this.log(`Storage of channel "${inst.name}" is locked by another process (${err.message}). Storage and config were kept.`);
@@ -547,15 +775,27 @@ class ChannelService extends EventEmitter {
     }
   }
 
+  // Throws when the run of a channel was invalidated - the channel was
+  // stopped while it was starting.
+  _assertRunToken(id, token) {
+    const inst = this.instances.get(id);
+    if (!inst || inst.runToken !== token) {
+      const err = new Error('The channel was stopped while it was starting.');
+      err.aborted = true;
+      throw err;
+    }
+  }
+
   // Opens the drive/swarm resources of a writer channel and enables the
   // local folder -> drive mirroring.
-  async _runWriter(id) {
+  async _runWriter(id, token) {
     const inst = this.instances.get(id);
 
     const driveKey = Buffer.from(inst.key, 'hex');
     const corestore = new Corestore(inst.storage);
     const drive = new Hyperdrive(corestore, driveKey);
     await drive.ready();
+    this._assertRunToken(id, token);
 
     // Attach the resources to the instance right away so a later failure can
     // always release them again.
@@ -582,12 +822,16 @@ class ChannelService extends EventEmitter {
     await discovery.flushed().catch((err) => {
       this.log(`discovery.flushed() error: ${err.message}`);
     });
+    this._assertRunToken(id, token);
 
     const doneFindingPeers = drive.findingPeers();
-    await swarm.flush().catch((err) => {
+    try {
+      await swarm.flush();
+    } catch (err) {
       this.log(`swarm.flush() error: ${err.message}`);
-      doneFindingPeers();
-    });
+      try { doneFindingPeers(); } catch (_) { }
+    }
+    this._assertRunToken(id, token);
 
     inst.startTime = Date.now();
     inst.status = CHANNEL_STATUS.RUNNING;
@@ -600,7 +844,13 @@ class ChannelService extends EventEmitter {
 
     if (inst.localDataFolder) {
       ensureDir(inst.localDataFolder);
-      inst.local = new LocalDrive(inst.localDataFolder);
+      // The folder is protected against links that leave it: a peer must not
+      // be able to make the sync write outside of the channel folder.
+      inst.local = guardLocalDrive(
+        new LocalDrive(inst.localDataFolder),
+        inst.localDataFolder,
+        (msg) => this.log(msg)
+      );
 
       const self = this;
       let syncTimeout = null;
@@ -623,13 +873,14 @@ class ChannelService extends EventEmitter {
 
   // Opens the drive/swarm resources of a reader channel, mirrors the drive
   // into the local folder and watches the drive for remote changes.
-  async _runReader(id, localDataFolder) {
+  async _runReader(id, localDataFolder, token) {
     const inst = this.instances.get(id);
 
     const driveKey = Buffer.from(inst.key, 'hex');
     const corestore = new Corestore(inst.storage);
     const drive = new Hyperdrive(corestore, driveKey);
     await drive.ready();
+    this._assertRunToken(id, token);
 
     inst.corestore = corestore;
     inst.drive = drive;
@@ -651,13 +902,21 @@ class ChannelService extends EventEmitter {
     await discovery.flushed().catch((err) => {
       this.log(`discovery.flushed() error: ${err.message}`);
     });
+    this._assertRunToken(id, token);
 
     const doneFindingPeers = drive.findingPeers();
     await swarm.flush().then(doneFindingPeers, doneFindingPeers);
+    this._assertRunToken(id, token);
 
     ensureDir(localDataFolder);
     inst.localDataFolder = localDataFolder;
-    inst.local = new LocalDrive(localDataFolder);
+    // A reader mirrors the content of a channel that is controlled by other
+    // peers: the folder must be protected against links that leave it.
+    inst.local = guardLocalDrive(
+      new LocalDrive(localDataFolder),
+      localDataFolder,
+      (msg) => this.log(msg)
+    );
     inst.startTime = Date.now();
     inst.status = CHANNEL_STATUS.RUNNING;
 
@@ -685,6 +944,10 @@ class ChannelService extends EventEmitter {
       this.log(`Channel "${id}" does not exist.`);
       return;
     }
+
+    // A start that is still running is finished first - a stop must not be
+    // lost when it arrives while the channel is starting.
+    await this._awaitStartChain(id);
 
     await this._stopChannelSafely(id);
     // The drive is gone - the cached scan of it is worthless now.
@@ -745,6 +1008,26 @@ class ChannelService extends EventEmitter {
       return false;
     }
 
+    // The join of a channel is serialized with its start: a join and a start
+    // at the same time would open the same storage twice.
+    const previous = this.startChains.get(id) || Promise.resolve();
+    const run = () => this._joinChannelNow(id, localDataFolder);
+    const chain = previous.then(run, run);
+    this.startChains.set(id, chain.then(() => { }, () => { }));
+    return chain;
+  }
+
+  // The real join of a reader channel.
+  async _joinChannelNow(id, localDataFolder) {
+    const inst = this.instances.get(id);
+    if (!inst) {
+      this.log(`Channel "${id}" does not exist.`);
+      return false;
+    }
+    if (inst.role === CHANNEL_ROLE.WRITER) {
+      this.log(`Channel "${inst.name}" is a local writer channel - start it instead of joining it.`);
+      return false;
+    }
     if (inst.status === CHANNEL_STATUS.RUNNING) {
       this.log(`Channel "${inst.name}" already running.`);
       return false;
@@ -771,9 +1054,12 @@ class ChannelService extends EventEmitter {
     ensureDir(localDataFolder);
     inst.localDataFolder = localDataFolder;
     inst.status = CHANNEL_STATUS.STARTING;
+    // A new token: an older run of this channel becomes invalid.
+    const token = (inst.runToken || 0) + 1;
+    inst.runToken = token;
 
     try {
-      await this._runReader(id, localDataFolder);
+      await this._runReader(id, localDataFolder, token);
 
       // The instance role has to follow the configuration, otherwise
       // leaveChannel() would refuse a channel that was joined as reader.
@@ -810,6 +1096,21 @@ class ChannelService extends EventEmitter {
         // folder) we must not prune the channel content.
         if (!fs.existsSync(inst.localDataFolder)) {
           this.log(`  writer sync skipped: local folder is missing (${inst.localDataFolder})`);
+          return;
+        }
+
+        // An empty local folder must never prune the whole drive. A wrong or
+        // unmounted folder would delete the content of the channel for every
+        // peer - the sync is skipped instead and the channel stays untouched.
+        let localEntries;
+        try {
+          localEntries = fs.readdirSync(inst.localDataFolder);
+        } catch (err) {
+          this.log(`  writer sync skipped: local folder cannot be read (${err.message})`);
+          return;
+        }
+        if (localEntries.length === 0) {
+          this.log(`  writer sync skipped: local folder is empty (${inst.localDataFolder}) - the channel content was left untouched`);
           return;
         }
 
@@ -959,6 +1260,12 @@ class ChannelService extends EventEmitter {
     if (!inst || !inst.drive || !inst.localDataFolder) return;
 
     const remote = await this._listDrivePaths(inst.drive);
+    // A drive that could not be listed completely must not be used to
+    // delete local files: the missing entries would look like deletions.
+    if (!remote) {
+      this.log('  reader sync: the drive could not be listed - no local file was deleted');
+      return;
+    }
     const known = this._readManifest(id);
 
     for (const rel of known) {
@@ -966,18 +1273,25 @@ class ChannelService extends EventEmitter {
       const target = join(inst.localDataFolder, rel);
       if (!isPathInside(inst.localDataFolder, target)) continue;
       try {
-        if (fs.existsSync(target)) {
-          fs.rmSync(target, { recursive: true, force: true });
-          this.log(`  reader sync: removed deleted file ${rel}`);
-        }
+        const stat = fs.lstatSync(target);
+        // A link is unlinked, never deleted recursively: a recursive delete
+        // would follow the link and could remove a folder outside of the
+        // channel folder.
+        if (stat.isSymbolicLink()) fs.unlinkSync(target);
+        else fs.rmSync(target, { recursive: true, force: true });
+        this.log(`  reader sync: removed deleted file ${rel}`);
       } catch (err) {
-        this.log(`  reader sync: failed to remove ${rel}: ${err.message}`);
+        if (err.code !== 'ENOENT') {
+          this.log(`  reader sync: failed to remove ${rel}: ${err.message}`);
+        }
       }
     }
 
     this._writeManifest(id, remote);
   }
 
+  // The paths of the drive. Returns null when the drive could not be read -
+  // a partial list must never be used to delete local files.
   async _listDrivePaths(drive) {
     const paths = new Set();
     try {
@@ -989,6 +1303,7 @@ class ChannelService extends EventEmitter {
       }
     } catch (err) {
       this.log(`_listDrivePaths error: ${err.message}`);
+      return null;
     }
     return paths;
   }
@@ -1043,6 +1358,66 @@ class ChannelService extends EventEmitter {
       localDataFolder: inst.localDataFolder,
       storage: inst.storage,
     });
+  }
+
+  // Leaves a reader channel for good: the channel is stopped, removed from
+  // the configuration and - when the user asks for it - the local copy of the
+  // content is deleted.
+  //
+  // The result is reported back, so the caller can tell whether the channel
+  // was really left instead of only claiming it.
+  async leaveChannelNow(id, deleteLocalData) {
+    if (!this.instances.has(id)) {
+      const error = `Channel "${id}" does not exist.`;
+      this.log(error);
+      return { ok: false, error };
+    }
+
+    const inst = this.instances.get(id);
+    if (inst.role !== CHANNEL_ROLE.READER) {
+      const error = 'Only a reader can leave a channel.';
+      this.log(error);
+      return { ok: false, error };
+    }
+
+    // The storage is locked while the channel is running.
+    // A start that is still running is finished first, so the leave cannot
+    // race with a start that would open the storage again.
+    await this._awaitStartChain(id);
+    await this._stopChannelSafely(id);
+
+    if (deleteLocalData) {
+      try {
+        clearDirectoryContents(inst.localDataFolder);
+        this.log(`Cleared local data: ${inst.localDataFolder}`);
+      } catch (err) {
+        this.log(`Failed to clear local data ${inst.localDataFolder}: ${err.message}`);
+      }
+      try {
+        if (inst.storage && fs.existsSync(inst.storage)) {
+          fs.rmSync(inst.storage, { recursive: true, force: true });
+          this.log(`Cleared storage: ${inst.storage}`);
+        }
+      } catch (err) {
+        this.log(`Failed to clear storage ${inst.storage}: ${err.message}`);
+      }
+    }
+
+    this.instances.delete(id);
+    delete this.cfg.channels[id];
+    this._resetManifest(id);
+    if (this.cfg.default_channel_id === id) {
+      const remaining = Object.keys(this.cfg.channels);
+      this.cfg.default_channel_id = remaining.length > 0 ? remaining[0] : null;
+    }
+    saveConfig(this.cfg);
+    // The drive and the size of the channel are gone.
+    this.driveScanCache.delete(id);
+    this.sizeCache.delete(id);
+
+    this.log(`Left channel "${inst.name}" (${id}).`);
+    this.emit('status', this._getStatusSnapshot());
+    return { ok: true };
   }
 
   async clearChannelData(id, clearType) {
@@ -1173,8 +1548,12 @@ class ChannelService extends EventEmitter {
         for (const name of entries) {
           const fullPath = join(dirPath, name);
           try {
-            const stat = fs.statSync(fullPath);
+            // lstat instead of stat: a link is never followed, otherwise the
+            // listing would show the content of a folder outside of the
+            // channel folder.
+            const stat = fs.lstatSync(fullPath);
             const relativePath = basePath ? basePath + '/' + name : name;
+            if (stat.isSymbolicLink()) continue;
             if (stat.isDirectory()) {
               files.push({
                 name: relativePath + '/',

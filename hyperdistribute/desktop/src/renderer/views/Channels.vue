@@ -487,16 +487,39 @@ function showToast(message: string, isError = false) {
   toast.show();
 }
 
+// The text of an error: the IPC bridge reports the reason of a failure in
+// the message of the error.
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  const text = String(err ?? '').trim();
+  return text && text !== '[object Object]' ? text : 'Unknown error';
+}
+
 // Every confirmation dialog gets its own id - a fixed id would produce
 // duplicate ids in the document as soon as two dialogs exist.
 let confirmModalCounter = 0;
 
-function confirmAction(title: string, message: string, onConfirm: () => void) {
+// A confirmation dialog with an optional second choice. The second button is
+// only shown when a second action is given.
+function confirmAction(
+  title: string,
+  message: string,
+  onConfirm: () => void,
+  onConfirmAlt?: () => void,
+  altLabel?: string,
+  confirmLabel = 'Confirm'
+) {
   const safeTitle = escapeHtml(title);
   // Newlines are kept as line breaks - without them the whole message would
   // collapse into a single line.
   const safeMessage = escapeHtml(message).replace(/\r?\n/g, '<br>');
+  const safeConfirmLabel = escapeHtml(confirmLabel);
+  const safeAltLabel = altLabel ? escapeHtml(altLabel) : '';
   const modalId = `confirmModal-${++confirmModalCounter}`;
+  const altButton = onConfirmAlt && safeAltLabel
+    ? `<button type="button" class="btn btn-outline-danger" id="${modalId}-alt">${safeAltLabel}</button>`
+    : '';
   const modalHtml = `
     <div class="modal fade" id="${modalId}" tabindex="-1" data-bs-theme="dark">
       <div class="modal-dialog modal-sm">
@@ -510,7 +533,8 @@ function confirmAction(title: string, message: string, onConfirm: () => void) {
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-            <button type="button" class="btn btn-danger" id="${modalId}-yes">Confirm</button>
+            ${altButton}
+            <button type="button" class="btn btn-danger" id="${modalId}-yes">${safeConfirmLabel}</button>
           </div>
         </div>
       </div>
@@ -527,6 +551,13 @@ function confirmAction(title: string, message: string, onConfirm: () => void) {
     modal.hide();
     onConfirm();
   });
+  if (onConfirmAlt && safeAltLabel) {
+    const altBtn = modalEl.querySelector(`#${modalId}-alt`) as HTMLButtonElement;
+    altBtn.addEventListener('click', () => {
+      modal.hide();
+      onConfirmAlt();
+    });
+  }
   modalEl.addEventListener('hidden.bs.modal', () => {
     if (modalEl.parentNode) document.body.removeChild(modalEl);
     const idx = openModals.indexOf(modalEl);
@@ -601,7 +632,7 @@ async function createChannel() {
     document.querySelector('#createModal [data-bs-dismiss="modal"]')?.click();
     newChannel.value = { name: '', localDataFolder: '' };
   } catch (err) {
-    showToast('Failed to create channel: ' + err, true);
+    showToast('Failed to create channel: ' + errorText(err), true);
   }
 }
 
@@ -617,7 +648,7 @@ async function joinChannel() {
     joinChannelId.value = '';
     joinLocalFolder.value = '';
   } catch (err) {
-    showToast('Failed to join channel: ' + err, true);
+    showToast('Failed to join channel: ' + errorText(err), true);
   }
 }
 
@@ -625,7 +656,7 @@ async function startChannel(ch: ChannelInfo) {
   try {
     await store.startChannel(ch.id);
   } catch (err) {
-    showToast(`Failed to start channel: ${err}`, true);
+    showToast(`Failed to start channel: ${errorText(err)}`, true);
   }
 }
 
@@ -633,19 +664,34 @@ async function stopChannel(ch: ChannelInfo) {
   try {
     await store.stopChannel(ch.id);
   } catch (err) {
-    showToast(`Failed to stop channel: ${err}`, true);
+    showToast(`Failed to stop channel: ${errorText(err)}`, true);
   }
 }
 
 function confirmLeave(ch: ChannelInfo) {
-  confirmAction('Leave Channel', `Leave channel "${ch.name}"?\nLocal synchronized data will be kept.`, async () => {
-    try {
-      await store.leaveChannel(ch.id);
-      showToast(`Left channel "${ch.name}"`);
-    } catch (err) {
-      showToast('Failed to leave channel: ' + err, true);
-    }
-  });
+  // Leaving removes the channel from this machine. The user decides whether
+  // the local copy of the content is kept or deleted.
+  confirmAction(
+    'Leave Channel',
+    `Leave channel "${ch.name}"?\nThe channel is removed from this machine. The local copy of the content can be kept or deleted.`,
+    () => leaveChannel(ch, false),
+    () => leaveChannel(ch, true),
+    'Delete local data',
+    'Keep local data'
+  );
+}
+
+async function leaveChannel(ch: ChannelInfo, deleteLocalData: boolean) {
+  try {
+    await store.leaveChannel(ch.id, deleteLocalData);
+    showToast(
+      deleteLocalData
+        ? `Left channel "${ch.name}" - the local data was deleted`
+        : `Left channel "${ch.name}" - the local data was kept`
+    );
+  } catch (err) {
+    showToast('Failed to leave channel: ' + errorText(err), true);
+  }
 }
 
 function confirmDelete(ch: ChannelInfo) {
@@ -654,7 +700,7 @@ function confirmDelete(ch: ChannelInfo) {
       await store.deleteChannel(ch.id);
       showToast(`Deleted channel "${ch.name}"`);
     } catch (err) {
-      showToast('Failed to delete channel: ' + err, true);
+      showToast('Failed to delete channel: ' + errorText(err), true);
     }
   });
 }

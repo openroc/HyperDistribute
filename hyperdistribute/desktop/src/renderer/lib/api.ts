@@ -56,8 +56,8 @@ export const api = {
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder }),
     join: (id: string, localDataFolder: string) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_JOIN, { id, localDataFolder }),
-    leave: (id: string) =>
-      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id }),
+    leave: (id: string, deleteLocalData = false) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id, deleteLocalData }),
     delete: (id: string) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_DELETE, { id }),
     start: (id: string) =>
