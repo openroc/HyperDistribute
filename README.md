@@ -14,16 +14,13 @@ headless machines, and an **Electron desktop GUI** for day-to-day use.
 
 ## Screenshots
 
-**Writer** — the machine that publishes the channel:
+The channel list of a device that runs both roles — three **writer** channels and
+one **reader** channel, grouped by role:
 
-![HyperDistribute desktop app in writer mode — a running channel with the WRITER role, mirrored size, drive version, peer count and per-channel actions](screenshots/hd-main-writer.jpg)
+![HyperDistribute desktop app — the channel list with a summary bar (channels / running / writers / readers) and channels grouped by role, showing three running WRITER channels and one running READER channel with mirrored size, drive version, peer count, uptime, local folder path and per-channel actions](screenshots/hd-main-multi-channels.jpg)
 
-**Reader** — a machine subscribed to the same channel:
-
-![HyperDistribute desktop app in reader mode — a running channel with the READER role, the same mirrored size and drive version, and its own local sync folder](screenshots/hd-main-reader.jpg)
-
-*The same channel seen from both ends: the writer pushes changes into the shared
-drive, every reader mirrors them down into its own folder.*
+*Writer channels publish a local folder into the shared drive; reader channels
+mirror the drive down into their own local folder.*
 
 ---
 
