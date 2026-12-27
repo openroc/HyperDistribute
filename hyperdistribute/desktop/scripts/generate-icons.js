@@ -2,12 +2,21 @@
 /**
  * generate-icons.js
  *
- * 生成打包所需的应用图标（纯 Node 实现，不依赖 ImageMagick / sharp）：
- *   build/icon.ico   - Windows，含 16/24/32/48/64/128/256 多尺寸（256 用 PNG，其余用 BMP/DIB）
- *   build/icon.icns  - macOS，ic07/ic08/ic09 三个 PNG 条目（128/256/512）
- *   build/icon.png   - 512 源图
+ * Generates the application icons required for packaging (pure Node, no
+ * ImageMagick / sharp dependency):
+ *   build/icon.png   - 512 source image
+ *   build/icon.ico   - Windows, multi-size (16/24/32/48/64/128/256; 256 as PNG, the rest as BMP/DIB)
+ *   build/icon.icns  - macOS, ic07/ic08/ic09 entries (128/256/512)
+ *   public/icon.png  - favicon copy for the renderer (Vite public dir)
+ *   src/renderer/assets/icon.png - in-app navbar logo (imported by App.vue)
  *
- * 用法：node scripts/generate-icons.js
+ * Artwork (HyperDistribute):
+ *   - rounded-square deep-navy gradient plate with a violet glow
+ *   - a three-node P2P mesh (the Hyperswarm peer network) in cyan
+ *   - a white shared folder (Hyperdrive + MirrorDrive directory sync)
+ *   - a teal two-way arrow on the folder (bidirectional writer/reader sync)
+ *
+ * Usage: node scripts/generate-icons.js
  */
 
 'use strict';
@@ -17,9 +26,11 @@ const path = require('path');
 const zlib = require('zlib');
 
 const BUILD_DIR = path.resolve(__dirname, '..', 'build');
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+const ASSETS_DIR = path.resolve(__dirname, '..', 'src', 'renderer', 'assets');
 
 /* ------------------------------------------------------------------ */
-/* PNG 编码                                                             */
+/* PNG encoding                                                        */
 /* ------------------------------------------------------------------ */
 
 const CRC_TABLE = (() => {
@@ -72,7 +83,7 @@ function encodePNG(size, rgba) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 图标绘制（4x 超采样）                                                 */
+/* Drawing primitives (signed distance fields, coordinates in [-1, 1])  */
 /* ------------------------------------------------------------------ */
 
 function clamp(v, lo, hi) {
@@ -83,72 +94,176 @@ function mix(a, b, t) {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-/** 圆角矩形的有符号距离场 */
-function roundedRectSDF(x, y, halfW, halfH, radius) {
-  const dx = Math.abs(x) - (halfW - radius);
-  const dy = Math.abs(y) - (halfH - radius);
-  const ax = Math.max(dx, 0);
-  const ay = Math.max(dy, 0);
-  return Math.sqrt(ax * ax + ay * ay) + Math.min(Math.max(dx, dy), 0) - radius;
+/** Alpha-composites src over dst. */
+function over(dst, src, a) {
+  const t = clamp(a, 0, 1);
+  return [
+    dst[0] + (src[0] - dst[0]) * t,
+    dst[1] + (src[1] - dst[1]) * t,
+    dst[2] + (src[2] - dst[2]) * t,
+  ];
+}
+
+/** Axis aligned rounded box. */
+function sdBox(x, y, cx, cy, hw, hh, r) {
+  const qx = Math.abs(x - cx) - (hw - r);
+  const qy = Math.abs(y - cy) - (hh - r);
+  const ax = Math.max(qx, 0);
+  const ay = Math.max(qy, 0);
+  return Math.sqrt(ax * ax + ay * ay) + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+/** Capsule (thick line segment with round caps). */
+function sdSeg(x, y, ax, ay, bx, by, hw) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = x - ax;
+  const wy = y - ay;
+  const t = clamp((wx * vx + wy * vy) / (vx * vx + vy * vy), 0, 1);
+  return Math.hypot(wx - vx * t, wy - vy * t) - hw;
+}
+
+/** Triangle (vertices in counter-clockwise order for a correct sign). */
+function sdTri(x, y, ax, ay, bx, by, cx, cy) {
+  const sign = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  // Flip so that the interior is negative, matching the other primitives.
+  const s = sign > 0 ? -1 : 1;
+  const d1 = (s * ((bx - ax) * (y - ay) - (by - ay) * (x - ax))) / Math.hypot(bx - ax, by - ay);
+  const d2 = (s * ((cx - bx) * (y - by) - (cy - by) * (x - bx))) / Math.hypot(cx - bx, cy - by);
+  const d3 = (s * ((ax - cx) * (y - cy) - (ay - cy) * (x - cx))) / Math.hypot(ax - cx, ay - cy);
+  return Math.max(d1, d2, d3);
+}
+
+/* ------------------------------------------------------------------ */
+/* Artwork                                                             */
+/* ------------------------------------------------------------------ */
+
+// Peer mesh: three hyperswarm peers wired into a symmetric triangle - two
+// peers on a horizontal base link, one apex peer above them.
+const PEERS = [
+  { x: -0.40, y: -0.37, r: 0.105 },
+  { x: 0.0, y: -0.58, r: 0.105 },
+  { x: 0.40, y: -0.37, r: 0.105 },
+];
+const PEER_LINKS = [[0, 2], [0, 1], [1, 2]];
+
+// Folder geometry (shared hyperdrive / mirror-drive directory).
+// The back panel shares its top edge with the front panel, so no sliver of
+// back colour shows above the white body, and it reaches a little lower so
+// that a uniform strip reads as depth. The tab rises out of the top-left
+// corner and continues behind the front panel, which makes the junction a
+// clean step instead of a notch.
+const FOLDER_BACK = { cx: 0, cy: 0.275, hw: 0.62, hh: 0.315, r: 0.09 };
+const FOLDER_TAB = { cx: -0.41, cy: -0.07, hw: 0.21, hh: 0.12, r: 0.05 };
+const FOLDER_FRONT = { cx: 0, cy: 0.26, hw: 0.62, hh: 0.30, r: 0.09 };
+
+// Two-way sync arrow on the folder: a vertical double-headed arrow, mirrored
+// around the vertical centre of the front panel (which spans -0.04 .. 0.56,
+// so the centre is 0.26).
+const ARROW = {
+  shaftHalf: 0.055,
+  shaftFrom: 0.09,
+  shaftTo: 0.43,
+  headHalf: 0.17,
+  upTip: 0.02,
+  upBase: 0.15,
+  downTip: 0.50,
+  downBase: 0.37,
+};
+
+/**
+ * Coverage of a signed distance field: 1 inside, 0 outside, with an
+ * antialiased edge of one pixel (aa = the pixel footprint in normalised
+ * coordinates).
+ */
+function coverage(d, aa) {
+  return clamp(0.5 - d / aa, 0, 1);
 }
 
 /**
- * 画面：深蓝圆角底 + 青色 P2P 三节点连线。
- * 坐标归一化到 [-1, 1]。
+ * Shades one pixel. Coordinates are normalised to [-1, 1] with y pointing
+ * down, aa is the pixel footprint. Returns [r, g, b, alpha] or null when the
+ * pixel is fully transparent.
  */
-function shade(nx, ny) {
-  const bgTop = [17, 34, 64];
-  const bgBottom = [8, 15, 32];
-  let color = mix(bgTop, bgBottom, clamp((ny + 1) / 2, 0, 1));
-
-  const dBg = roundedRectSDF(nx, ny, 0.94, 0.94, 0.34);
-  const bgAlpha = clamp(0.5 - dBg, 0, 1);
+function shade(nx, ny, aa) {
+  // --- plate -----------------------------------------------------------
+  const dBg = sdBox(nx, ny, 0, 0, 0.95, 0.95, 0.36);
+  const bgAlpha = coverage(dBg, aa);
   if (bgAlpha <= 0) return null;
 
-  // 节点与连线的几何
-  const nodes = [
-    { x: -0.46, y: 0.34, r: 0.2 },
-    { x: 0.46, y: 0.34, r: 0.2 },
-    { x: 0.0, y: -0.36, r: 0.24 },
-  ];
-  const accent = [86, 214, 232];
-  const accent2 = [56, 168, 214];
+  let color = mix([30, 40, 104], [8, 11, 28], clamp((ny + 1) / 2, 0, 1));
 
-  // 连线（胶囊状）
-  let lineAlpha = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) {
-      const a = nodes[i];
-      const b = nodes[j];
-      const vx = b.x - a.x;
-      const vy = b.y - a.y;
-      const t = clamp(((nx - a.x) * vx + (ny - a.y) * vy) / (vx * vx + vy * vy), 0, 1);
-      const px = a.x + vx * t;
-      const py = a.y + vy * t;
-      const dist = Math.hypot(nx - px, ny - py);
-      lineAlpha = Math.max(lineAlpha, clamp(0.075 - dist, 0, 1));
-    }
-  }
-  if (lineAlpha > 0) color = mix(color, accent2, lineAlpha * 0.9);
+  // violet glow behind the peer mesh
+  const gd = Math.hypot(nx, ny + 0.42);
+  const g = clamp(1 - gd / 1.15, 0, 1);
+  color = over(color, [122, 98, 240], g * g * 0.5);
 
-  // 节点
-  for (const n of nodes) {
-    const dist = Math.hypot(nx - n.x, ny - n.y);
-    const a = clamp(n.r - dist, 0, 1);
-    if (a > 0) {
-      // 边缘稍亮，中心实心
-      const shadeT = clamp((dist / n.r) * 0.45, 0, 1);
-      color = mix(color, mix(accent, [255, 255, 255], shadeT * 0.35), a);
-    }
+  // bottom shading for volume
+  color = over(color, [4, 6, 18], clamp((ny - 0.15) / 0.85, 0, 1) * 0.35);
+
+  // --- folder drop shadow ---------------------------------------------
+  const dShadow = sdBox(nx, ny - 0.05, FOLDER_BACK.cx, FOLDER_BACK.cy, FOLDER_BACK.hw, FOLDER_BACK.hh, FOLDER_BACK.r);
+  const shadowA = clamp(-dShadow / 0.10, 0, 1) * 0.5;
+  if (shadowA > 0) color = over(color, [0, 0, 0], shadowA);
+
+  // --- peer mesh -------------------------------------------------------
+  // Flat vector style, matching the folder: crisp rods and solid discs.
+  // The rods stop at the rim of the discs so that no colour bleeds under
+  // the antialiased node edges.
+  for (const [i, j] of PEER_LINKS) {
+    const a = PEERS[i];
+    const b = PEERS[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    const ux = dx / len;
+    const uy = dy / len;
+    const lineA = coverage(
+      sdSeg(nx, ny, a.x + ux * a.r, a.y + uy * a.r, b.x - ux * b.r, b.y - uy * b.r, 0.045),
+      aa
+    );
+    if (lineA > 0) color = over(color, [64, 178, 214], lineA);
   }
+  for (const p of PEERS) {
+    const dist = Math.hypot(nx - p.x, ny - p.y);
+    const a = coverage(dist - p.r, aa);
+    if (a > 0) color = over(color, [112, 226, 240], a);
+  }
+
+  // --- folder ----------------------------------------------------------
+  const dBack = Math.min(
+    sdBox(nx, ny, FOLDER_BACK.cx, FOLDER_BACK.cy, FOLDER_BACK.hw, FOLDER_BACK.hh, FOLDER_BACK.r),
+    sdBox(nx, ny, FOLDER_TAB.cx, FOLDER_TAB.cy, FOLDER_TAB.hw, FOLDER_TAB.hh, FOLDER_TAB.r)
+  );
+  const backA = coverage(dBack, aa);
+  if (backA > 0) color = over(color, [150, 188, 245], backA);
+
+  const dFront = sdBox(nx, ny, FOLDER_FRONT.cx, FOLDER_FRONT.cy, FOLDER_FRONT.hw, FOLDER_FRONT.hh, FOLDER_FRONT.r);
+  const frontA = coverage(dFront, aa);
+  if (frontA > 0) {
+    const c = mix([255, 255, 255], [226, 238, 255], clamp((ny + 0.12) / 0.64, 0, 1));
+    color = over(color, c, frontA);
+  }
+
+  // --- two-way sync arrow on the folder --------------------------------
+  // One vertical double-headed arrow: a shaft with a head at each end,
+  // mirrored around the centre of the front panel.
+  const dArrow = Math.min(
+    sdSeg(nx, ny, 0, ARROW.shaftFrom, 0, ARROW.shaftTo, ARROW.shaftHalf),
+    sdTri(nx, ny, 0, ARROW.upTip, -ARROW.headHalf, ARROW.upBase, ARROW.headHalf, ARROW.upBase),
+    sdTri(nx, ny, 0, ARROW.downTip, -ARROW.headHalf, ARROW.downBase, ARROW.headHalf, ARROW.downBase)
+  );
+  const arrowA = coverage(dArrow, aa);
+  if (arrowA > 0) color = over(color, [16, 140, 175], arrowA);
 
   return [color[0], color[1], color[2], bgAlpha * 255];
 }
 
+/** Renders the icon at the given size, returns raw RGBA. */
 function renderIcon(size) {
-  const SS = 4; // 超采样倍数
+  const SS = 4; // supersampling factor
+  const aa = 2 / (size * SS); // one subsample pixel in normalised units
   const out = Buffer.alloc(size * size * 4);
-  const inv = 1 / (size * SS);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       let r = 0;
@@ -159,7 +274,7 @@ function renderIcon(size) {
         for (let sx = 0; sx < SS; sx++) {
           const x = (px + (sx + 0.5) / SS) * 2 / size - 1;
           const y = (py + (sy + 0.5) / SS) * 2 / size - 1;
-          const c = shade(x, y);
+          const c = shade(x, y, aa);
           if (c) {
             r += c[0] * c[3];
             g += c[1] * c[3];
@@ -182,15 +297,15 @@ function renderIcon(size) {
 }
 
 /* ------------------------------------------------------------------ */
-/* ICO 编码                                                            */
+/* ICO encoding                                                        */
 /* ------------------------------------------------------------------ */
 
-/** RGBA -> BMP/DIB 条目数据（BITMAPINFOHEADER + BGRA + AND 掩码） */
+/** RGBA -> BMP/DIB entry data (BITMAPINFOHEADER + BGRA + AND mask). */
 function encodeDIB(size, rgba) {
   const header = Buffer.alloc(40);
   header.writeUInt32LE(40, 0);
   header.writeInt32LE(size, 4);
-  header.writeInt32LE(size * 2, 8); // 高度是宽度的两倍（含 XOR + AND）
+  header.writeInt32LE(size * 2, 8); // height is doubled (XOR + AND)
   header.writeUInt16LE(1, 12);
   header.writeUInt16LE(32, 14);
   header.writeUInt32LE(0, 16);
@@ -198,7 +313,7 @@ function encodeDIB(size, rgba) {
 
   const pixels = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y++) {
-    // BMP 自下而上
+    // BMP rows are stored bottom-up
     const srcRow = (size - 1 - y) * size * 4;
     for (let x = 0; x < size; x++) {
       const s = srcRow + x * 4;
@@ -225,7 +340,7 @@ function encodeDIB(size, rgba) {
 }
 
 function buildICO(entries) {
-  // entries: [{size, data}]  data 可能是 PNG 或 DIB
+  // entries: [{size, data}] where data is either PNG or DIB
   const count = entries.length;
   const header = Buffer.alloc(6);
   header.writeUInt16LE(0, 0);
@@ -236,13 +351,12 @@ function buildICO(entries) {
   let offset = 6 + 16 * count;
   entries.forEach((e, i) => {
     const o = i * 16;
-    dir[o] = e.size >= 256 ? 0 : e.size; // 256 记作 0
+    dir[o] = e.size >= 256 ? 0 : e.size; // 256 is stored as 0
     dir[o + 1] = e.size >= 256 ? 0 : e.size;
-    dir[o + 2] = 0; // 调色板
+    dir[o + 2] = 0; // palette
     dir[o + 3] = 0;
-    dir.writeUInt16LE(1, o + 4); // color planes
+    dir.writeUInt16LE(1, o + 4); // colour planes
     dir.writeUInt16LE(32, o + 6); // bits per pixel
-    dir.writeUInt32BE(0, o + 8);
     dir.writeUInt32LE(e.data.length, o + 8);
     dir.writeUInt32LE(offset, o + 12);
     offset += e.data.length;
@@ -252,7 +366,7 @@ function buildICO(entries) {
 }
 
 /* ------------------------------------------------------------------ */
-/* ICNS 编码                                                           */
+/* ICNS encoding                                                       */
 /* ------------------------------------------------------------------ */
 
 function buildICNS(entries) {
@@ -274,6 +388,8 @@ function buildICNS(entries) {
 
 function main() {
   fs.mkdirSync(BUILD_DIR, { recursive: true });
+  fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+  fs.mkdirSync(ASSETS_DIR, { recursive: true });
 
   const sizes = [16, 24, 32, 48, 64, 128, 256, 512];
   const rgbaCache = new Map();
@@ -283,10 +399,13 @@ function main() {
     pngCache.set(s, encodePNG(s, rgbaCache.get(s)));
   }
 
-  // 源 PNG
+  // source PNG (packaging + in-app logo)
   fs.writeFileSync(path.join(BUILD_DIR, 'icon.png'), pngCache.get(512));
+  fs.writeFileSync(path.join(PUBLIC_DIR, 'icon.png'), pngCache.get(512));
+  // navbar logo: 256px is enough for a 28px @2x image and keeps the bundle small
+  fs.writeFileSync(path.join(ASSETS_DIR, 'icon.png'), pngCache.get(256));
 
-  // ICO：<=128 用 DIB，256 用 PNG
+  // ICO: <=128 as DIB, 256 as PNG
   const icoSizes = [16, 24, 32, 48, 64, 128, 256];
   const ico = buildICO(icoSizes.map((s) => ({
     size: s,
@@ -294,7 +413,7 @@ function main() {
   })));
   fs.writeFileSync(path.join(BUILD_DIR, 'icon.ico'), ico);
 
-  // ICNS：ic07=128, ic08=256, ic09=512
+  // ICNS: ic07=128, ic08=256, ic09=512
   const icns = buildICNS([
     { type: 'ic07', png: pngCache.get(128) },
     { type: 'ic08', png: pngCache.get(256) },
@@ -303,8 +422,11 @@ function main() {
   fs.writeFileSync(path.join(BUILD_DIR, 'icon.icns'), icns);
 
   process.stdout.write(
-    `[generate-icons] 已生成 build/icon.png (512), build/icon.ico (${ico.length} bytes), build/icon.icns (${icns.length} bytes)\n`
+    `[generate-icons] build/icon.png (512), build/icon.ico (${ico.length} bytes), ` +
+    `build/icon.icns (${icns.length} bytes), public/icon.png, src/renderer/assets/icon.png (256)\n`
   );
 }
 
-main();
+module.exports = { renderIcon, encodePNG, buildICO, buildICNS, shade };
+
+if (require.main === module) main();

@@ -39,6 +39,41 @@ function isPathInside(basePath, targetPath) {
 
 const isDev = !app.isPackaged;
 
+// Windows groups the taskbar entry and the notification icon by the AppUserModelID.
+// electron-builder already stamps the executable with com.hyperdistribute.app;
+// setting it here as well makes the dev build use the same identity.
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.hyperdistribute.app');
+}
+
+// Resolves the application icon used by the window / taskbar.
+//
+// Development: <desktop>/build/icon.png (produced by scripts/generate-icons.js)
+// Production:  resources/icon.png - electron-builder copies it there through
+//   extraResources, because the native image loader does not reliably read
+//   from inside app.asar. The in-archive copy is kept as a fallback.
+function resolveAppIconPath() {
+  const candidates = isDev
+    ? [
+        join(app.getAppPath(), 'build', 'icon.png'),
+        join(__dirname, '..', '..', 'build', 'icon.png'),
+      ]
+    : [
+        join(process.resourcesPath, 'icon.png'),
+        join(app.getAppPath(), 'build', 'icon.png'),
+      ];
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch (err) {
+      console.error(`[electron.js] Could not stat ${candidate}: ${err.message}`);
+    }
+  }
+  console.error('[electron.js] Application icon not found, window will use the default icon');
+  return null;
+}
+
 // Maximum size of a file that may be added through the IPC bridge.
 const MAX_FILE_CONTENT_BYTES = 10 * 1024 * 1024;
 
@@ -102,6 +137,7 @@ function createWindow() {
     width: 1200,
     height: 800,
     frame: false,
+    icon: resolveAppIconPath() || undefined,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

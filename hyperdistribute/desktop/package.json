@@ -6,11 +6,14 @@
   "author": "xtrader",
   "license": "MIT",
   "scripts": {
+    "predev": "npm run generate:icons",
     "dev": "vite",
+    "predev:electron": "npm run generate:icons",
     "dev:electron": "vite",
     "prepare:backend": "node scripts/prepare-backend.js",
     "generate:icons": "node scripts/generate-icons.js",
     "prebuild": "npm run prepare:backend && npm run generate:icons",
+    "prebuild:electron": "npm run generate:icons",
     "build": "vite build && electron-builder",
     "build:electron": "vite build",
     "clean": "rimraf dist dist-electron vendor"
@@ -50,8 +53,15 @@
       "dist/**/*",
       "dist-electron/**/*",
       "vendor/**/*",
+      "build/icon.png",
       "package.json",
       "!**/prebuilds/!(${platform}-${arch})/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
     ],
     "asarUnpack": [
       "**/*.node"
