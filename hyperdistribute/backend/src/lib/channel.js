@@ -901,6 +901,12 @@ class ChannelService extends EventEmitter {
     if (!inst.localDataFolder) throw new Error('The local folder of the channel is unknown.');
 
     const run = async () => {
+      // The channel can be stopped while the restore waits for the queue of
+      // the automatic sync - the drive is gone then and the restore would
+      // report success without having restored anything.
+      if (inst.status !== CHANNEL_STATUS.RUNNING || !inst.drive || !inst.local) {
+        throw new Error('The channel drive is only available while the channel is running.');
+      }
       const missing = await this._missingDriveFiles(id);
       await this._mirrorReader(id);
       const restored = missing.filter((rel) => {
