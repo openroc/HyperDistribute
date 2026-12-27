@@ -358,7 +358,7 @@ The current implementation has a few rough edges, documented in detail in
 
 ## License
 
-MIT
+Apache License 2.0 — the full text ships in [`LICENSE`](LICENSE).
 
 ---
 

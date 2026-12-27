@@ -2,7 +2,7 @@
   "name": "hyperdistribute",
   "version": "1.0.1",
   "description": "HyperDistribute P2P Channel System",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "private": true,
   "workspaces": [
     "backend",

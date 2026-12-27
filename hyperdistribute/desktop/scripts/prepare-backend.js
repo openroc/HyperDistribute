@@ -116,6 +116,18 @@ function main() {
   copyDir(SHARED_DIR, path.join(VENDOR_DIR, 'shared'));
   log('shared -> vendor/shared');
 
+  // 许可正文随包分发：Apache-2.0 §4(a) 要求随分发副本附带许可全文。
+  // LICENSE 在 git 仓库根（npm 工作区根之上两级），也兼容放在工作区根的情况。
+  const gitRoot = path.resolve(DESKTOP_DIR, '..', '..');
+  const licenseSrc = [path.join(gitRoot, 'LICENSE'), path.join(REPO_ROOT, 'LICENSE')]
+    .find((p) => fs.existsSync(p));
+  if (licenseSrc) {
+    copyFile(licenseSrc, path.join(VENDOR_DIR, 'LICENSE'));
+    log(`LICENSE -> vendor/LICENSE (${licenseSrc})`);
+  } else {
+    console.warn('[prepare-backend] 警告：找不到 LICENSE 文件，安装包将不包含许可正文');
+  }
+
   // 暂存仓库根 lockfile：electron-builder 的依赖树收集器只读 <projectDir>/package-lock.json
   const rootLock = path.join(REPO_ROOT, 'package-lock.json');
   const desktopLock = path.join(DESKTOP_DIR, 'package-lock.json');

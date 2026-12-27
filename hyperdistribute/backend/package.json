@@ -4,7 +4,7 @@
   "main": "src/main.cjs",
   "author": "openroc",
   "description": "HyperDistribute P2P Channel Backend (TUI)",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "start": "node src/main.cjs --screen",
     "create-channel": "node src/main.cjs --create-channel",

@@ -7,7 +7,7 @@ NAT-traversing peer-to-peer network — no central server, no cloud account, no
 manual uploads.
 
 - Tag: `v1.0.0`
-- License: MIT
+- License: Apache-2.0
 
 ---
 
@@ -214,4 +214,4 @@ c3df90e fix(desktop): Channel Info 弹窗按 drive 版本缓存扫描，未知�
 
 ---
 
-MIT
+Apache-2.0
