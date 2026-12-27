@@ -173,21 +173,30 @@ startTime, writerChain / readerChain（同步串行链）
 | `deleteChannel(id)` | 停机 + 删除 storage 目录 + 移除配置 + 清除 manifest + 修正 `default_channel_id` |
 | `clearChannelData(id, type)` | `storage` 删存储；`local` **真删本地目录内容（保留目录本身）**；`all` 两者都删 |
 | `setDataPath(path)` | 写入 `cfg.data_path`、刷新 `this.dataPath` 并落盘（M4） |
-| `listChannels()` / `channelInfo(id)` / `getChannelInfo(id)` | 查询接口；`getChannelInfo` 额外返回本地文件清单与计数 |
-| `getLocalPath(id)` | 返回本地目录，供文件重命名/删除 |
+| `listChannels()` / `getChannelInfo(id)` | 查询接口；`getChannelInfo` 额外返回本地文件清单与计数、drive 清单，以及 `running` 标记 |
+| `getStatusSnapshot()` | TUI 与 Electron 共用的状态快照（频道列表 + 运行状态） |
+| `getRuntimeInfo()` | 构建与运行时信息（版本、许可证、作者、Node/平台），供 TUI 的 `about` 使用 |
+| `restoreFromDrive(id)` | 从频道 drive 恢复本地缺失文件，返回 `{restored, missing, files}` |
+| `deleteLocalFile(id, path)` | 删除本地目录中的单个文件；路径必须落在该频道的本地目录内 |
+| `getLocalPath(id)` / `getStoragePath(id)` | 返回本地目录 / 存储目录，供打开目录与文件操作使用 |
 | `addFile(id, fileName, content)` | writer 写入文件并立即触发同步；仅接受文本 / 二进制负载（M8） |
 
 **事件**：`status`（周期状态快照）、`peer:connected`（新 peer 上线）、`leave:confirm`（请求前端确认离开策略）。
 
 ### 4.4 `backend/src/lib/screen.js` — TUI
 
-`blessed` 网格布局（128×128 虚拟网格）：
+界面按**终端实际尺寸**排布（不再使用 128×128 虚拟网格；`_layout()` 在启动与 `resize` 时重新计算）：
 
-- 左上 64×96：`contrib.table` 频道表格（Name/Role/Status/Size/Ver/Peers/Time）。
-  > 原来的 "DHT" 列恒为 0（快照里从来没有 `dhtPort` 字段），已删除。
-- 右上 63×128：`contrib.log` 日志面板。
+- 顶部 3 行：`blessed.box` 统计条（Overview），显示频道数、运行中数量、Writer / Reader 数量 —— 与桌面端同源（都从状态快照统计）。
+- 中部：`contrib.table` 频道表格，按角色分组（Writers 在前、Readers 在后，未知角色归入 Other 而不是丢失）；列宽随终端宽度收缩，描述列先让步。
+  > 表格列：Name / Role / Status / Size / Ver / Peers / Uptime / Description。原来的 "DHT" 列恒为 0（快照里从来没有 `dhtPort` 字段），已删除。
+- 下部：`contrib.log` 日志面板；终端太矮时隐藏日志面板，表格优先。
 - 底部：`blessed.textbox` 命令输入框（回车执行，`q` 或 `Ctrl-C` 退出）。
 - `question()`：居中 `blessed.question` 确认框，用于离开频道时选择清理范围。
+
+未运行的频道，其 Ver / Peers 显示 `—`；运行中但没有 peer 时显示 `0` —— 与桌面端口径一致。
+
+格式化逻辑都是纯函数并单独导出（`formatSize` / `formatUptime` / `buildChannelRows` / `formatChannelInfo` / `formatRuntimeInfo` / `fitTableLayout` 等），因此可以在没有终端的环境里测试。
 
 ### 4.5 `desktop/src/electron/main/electron.js` — Electron 主进程
 
@@ -516,7 +525,24 @@ node src/main.cjs --delete-channel <channelId>
 node src/main.cjs --set-data-path <path>
 ```
 
-TUI 内可用命令：`create <name> [folder]`、`join <id> [folder]`、`start <id>`、`stop <id>`、`leave <id>`、`delete <id>`、`info <id>`、`list`、`set-data-path <path>`、`exit`。
+TUI 内可用命令（与桌面端功能对齐）：
+
+| 命令 | 说明 |
+| --- | --- |
+| `create <name> [folder] [--desc <text>]` | 创建频道（writer） |
+| `join <id> [folder] [--desc <text>]` | 以 reader 加入频道 |
+| `start <id>` / `stop <id>` | 启停频道 |
+| `delete <id>` | 删除频道 |
+| `leave <id>` | 离开频道，随后选择清理范围（storage / 本地 / 两者 / 都不） |
+| `list` | 列出频道（含完整 id） |
+| `info <id> [--filter <text>]` | 频道详情：本地目录与 drive 清单，可按文件名过滤 |
+| `set-desc <id> [text]` | 设置频道描述 |
+| `restore <id>` | 从 drive 恢复本地缺失文件 |
+| `add-file <id> <path>` / `delete-file <id> <path>` | 添加 / 删除本地文件 |
+| `open-local <id>` / `open-storage <id>` | 在文件管理器中打开目录 |
+| `set-data-path <path>` | 设置数据目录 |
+| `about` | 版本与运行时信息（同桌面端 About 页） |
+| `help` / `exit` | 帮助 / 退出 |
 
 > CLI 语义：`--create/--delete/--leave/--set-data-path` 是**一次性命令**，执行完关闭服务并退出；`--start/--join` **前台常驻**，收到 SIGINT/SIGTERM 时会先 `close()`（记录 `wasRunning`、释放 storage 锁）再退出。
 

@@ -14,6 +14,25 @@ const chokidar = require('chokidar');
 const { CHANNEL_ROLE, CHANNEL_STATUS, IPC_CHANNELS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
 
+let backendManifest = null;
+
+// The manifest of this backend.
+//
+// It is read once and then kept: the file does not change while the
+// application runs. The manifest sits next to the "src" folder of the
+// backend - in the desktop application it is the copy in "vendor/backend".
+function readBackendManifest() {
+  if (backendManifest) return backendManifest;
+  backendManifest = {};
+  try {
+    const manifestPath = join(__dirname, '..', '..', 'package.json');
+    backendManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch (_) {
+    backendManifest = {};
+  }
+  return backendManifest;
+}
+
 // How many entries of a listing (local folder or drive) are returned by
 // default, and the upper bound the UI may ask for.
 const DEFAULT_FILE_LIST_LIMIT = 100;
@@ -1971,27 +1990,23 @@ class ChannelService extends EventEmitter {
     }
   }
 
-  channelInfo(id) {
-    if (!this.instances.has(id)) {
-      this.log(`Channel "${id}" does not exist.`);
-      return;
-    }
-    const inst = this.instances.get(id);
-    this.log(`Channel: ${inst.name}`);
-    this.log(`  id: ${inst.id}`);
-    this.log(`  role: ${inst.role}`);
-    this.log(`  status: ${inst.status}`);
-    this.log(`  storage: ${inst.storage}`);
-    this.log(`  localDataFolder: ${inst.localDataFolder}`);
-    if (inst.drive) {
-      this.log(`  version: ${inst.drive.version}`);
-      this.log(`  writable: ${inst.drive.writable}`);
-    }
-    if (inst.swarm) {
-      const { peers, peersDiscovered } = this._peerCounts(inst);
-      this.log(`  peers: ${peers} (connected)`);
-      this.log(`  peers discovered: ${peersDiscovered}`);
-    }
+  // Information about this build and the runtime it runs on.
+  //
+  // The desktop application shows the same values on its About page. The TUI
+  // needs them for its "about" command - both read the same manifest, so the
+  // two interfaces cannot report different versions of the application.
+  getRuntimeInfo() {
+    const manifest = readBackendManifest();
+    return {
+      name: manifest.name || 'hyperdistribute-backend',
+      version: manifest.version || '',
+      description: manifest.description || '',
+      license: manifest.license || '',
+      author: manifest.author || '',
+      node: process.versions.node || '',
+      platform: process.platform || '',
+      arch: process.arch || '',
+    };
   }
 }
 

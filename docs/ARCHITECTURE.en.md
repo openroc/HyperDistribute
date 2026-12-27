@@ -184,17 +184,43 @@ driveWatcher, local(LocalDrive), startTime, writerChain / readerChain
 | `deleteChannel(id)` | Stops → deletes the storage folder → removes the config entry → drops the manifest → fixes `default_channel_id` |
 | `clearChannelData(id, type)` | `storage` deletes the storage; `local` **really deletes the contents of the local folder** (the folder itself is kept); `all` does both |
 | `setDataPath(path)` | Writes `cfg.data_path`, refreshes `this.dataPath` and persists it (M4) |
-| `listChannels()` / `channelInfo(id)` / `getChannelInfo(id)` | Queries; `getChannelInfo` also returns the local file listing and counts |
-| `getLocalPath(id)` | Local folder path, used by rename/delete |
+| `listChannels()` / `getChannelInfo(id)` | Queries; `getChannelInfo` also returns the local file listing and counts, the drive listing and the `running` flag |
+| `getStatusSnapshot()` | The status snapshot used by the TUI and by Electron (the channels with their state) |
+| `getRuntimeInfo()` | Build and runtime information (version, license, author, Node/platform) for the TUI `about` command |
+| `restoreFromDrive(id)` | Restores the missing local files from the channel drive, returns `{restored, missing, files}` |
+| `deleteLocalFile(id, path)` | Deletes a single file of the local folder; the path has to stay inside the local folder of the channel |
+| `getLocalPath(id)` / `getStoragePath(id)` | The path of the local folder / of the storage, used to open them and to work with the files |
 | `addFile(id, fileName, content)` | Writer-only; accepts text/binary payloads only (M8) |
 
 **Events**: `status` (periodic snapshot), `peer:connected`, `leave:confirm`.
 
 ### 4.4 `backend/src/lib/screen.js` — TUI
 
-Blessed grid (128×128 virtual grid): channel table top-left, log panel top-right,
-command input at the bottom. The old **DHT column was removed** — it always
-showed 0 because the status snapshot never contained `dhtPort`.
+The panels are placed by the **real size of the terminal** (no 128×128 virtual
+grid any more; `_layout()` recomputes them on startup and on every `resize`):
+
+- Top, three rows: a `blessed.box` statistics bar (Overview) with the number of the
+  channels, the running ones and the writers/readers — counted from the same status
+  snapshot the desktop application uses.
+- Middle: the `contrib.table` channel table, grouped by role (writers first, readers
+  second, an unknown role is listed as "Other" instead of being lost); the widths of
+  the columns follow the width of the terminal, the description gives way first.
+  > Columns: Name / Role / Status / Size / Ver / Peers / Uptime / Description. The old
+  > **DHT column was removed** — it always showed 0 because the status snapshot never
+  > contained `dhtPort`.
+- Bottom: the `contrib.log` log panel; in a terminal that is too short the log is
+  hidden — the channels come first.
+- The `blessed.textbox` command input at the very bottom (enter runs the command,
+  `q` or `Ctrl-C` leaves).
+- `question()`: a centered `blessed.question` box that asks how much has to be
+  cleared when a channel is left.
+
+A channel that is not running shows `—` for its version and its peers; a running
+channel without peers shows `0` — the same wording as the desktop application.
+
+Every formatting helper is a pure function and is exported on its own
+(`formatSize` / `formatUptime` / `buildChannelRows` / `formatChannelInfo` /
+`formatRuntimeInfo` / `fitTableLayout`), so they can be checked without a terminal.
 
 ### 4.5 `desktop/src/electron/main/electron.js` — Electron main process
 
@@ -533,8 +559,24 @@ node src/main.cjs --delete-channel <channelId>
 node src/main.cjs --set-data-path <path>
 ```
 
-TUI commands: `create`, `join`, `start`, `stop`, `leave`, `delete`, `info`,
-`list`, `set-data-path`, `exit`.
+TUI commands (aligned with the desktop application):
+
+| Command | What it does |
+| --- | --- |
+| `create <name> [folder] [--desc <text>]` | Creates a channel (writer) |
+| `join <id> [folder] [--desc <text>]` | Joins a channel as reader |
+| `start <id>` / `stop <id>` | Starts / stops a channel |
+| `delete <id>` | Deletes a channel |
+| `leave <id>` | Leaves a channel and then asks what to clear (storage / local / both / neither) |
+| `list` | Lists the channels (with the whole id) |
+| `info <id> [--filter <text>]` | The report of a channel: local folder and drive listing, filterable by name |
+| `set-desc <id> [text]` | Sets the description of a channel |
+| `restore <id>` | Restores the missing local files from the drive |
+| `add-file <id> <path>` / `delete-file <id> <path>` | Adds / deletes a local file |
+| `open-local <id>` / `open-storage <id>` | Opens a folder in the file manager |
+| `set-data-path <path>` | Sets the data directory |
+| `about` | Version and runtime information (like the About page of the desktop app) |
+| `help` / `exit` | The list of the commands / leaves the TUI |
 
 CLI semantics: `--create/--delete/--leave/--set-data-path` are one-shot commands
 that close the service and exit; `--start/--join` stay in the foreground and shut
