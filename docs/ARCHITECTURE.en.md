@@ -97,7 +97,7 @@ H:\code\hyperdistribute
 
 `shared/channels.json` is the **single source of truth** for the IPC channel
 names: `IPC_CHANNELS` (channel CRUD, `peer:connected`, `app:quit`,
-`dialog:selectFolder`, `file:delete`), `WINDOW_CHANNELS`
+`app:version`, `dialog:selectFolder`, `file:delete`), `WINDOW_CHANNELS`
 (`close-window`/`minimize-window`/`maximize-window`) and `LOG_CHANNEL`
 (`renderer:log`).
 
@@ -133,6 +133,7 @@ names: `IPC_CHANNELS` (channel CRUD, `peer:connected`, `app:quit`,
       "role": "writer" | "reader",
       "storage": "<dataPath>/storage_<timestamp>",
       "localDataFolder": "<local folder>",
+      "description": "<note>",
       "wasRunning": true
     }
   }
@@ -207,7 +208,7 @@ showed 0 because the status snapshot never contained `dhtPort`.
   - dev: `<repo>/desktop/../backend/src/lib/channel.js`
   - production: `app.asar/vendor/backend/...` → `resources/vendor/...` → `<app>/../backend/...` (C1/H9).
 - **Events**: `status` → `channel:status`, `peer:connected` → `peer:connected`.
-- **IPC handlers** (invoke): `channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath`,
+- **IPC handlers** (invoke): `channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath/setDescription`,
   `dialog:selectFolder`, `file:rename`, `file:delete`, `app:quit`.
 - **One-way IPC**: `renderer:log`, `minimize-window`, `maximize-window`, `close-window`.
 - **Idempotent registration**: `handle()` / `listen()` remove an existing handler
@@ -227,15 +228,59 @@ listener that was registered (no more `TypeError` on unmount).
 
 ### 4.7 `desktop/src/renderer` — renderer
 
-`main.ts` (Vue + Pinia + Router + local bootstrap), `App.vue` (frameless bar),
+`main.ts` (Vue + Pinia + Router + local bootstrap), `App.vue` (frameless bar, fixed frame),
 `router/index.ts`, `lib/api.ts` (IPC constants and typed wrappers),
-`store/channel.ts` (Pinia store), `views/Channels.vue` (the single page).
+`store/channel.ts` (Pinia store), `views/Channels.vue` (the channel overview),
+`views/About.vue` (the About page).
+
+The home page groups the channels by role - the writer group first, the reader group second -
+and every card carries a description that can be edited at any time.
+
+The window is a fixed frame: `#app` is a `height: 100vh` flex column, the navbar is a
+fixed row (`flex: 0 0 auto`) and the routed view scrolls inside its own box
+(`overflow-y: auto`); `index.html` keeps the document itself from scrolling
+(`html, body { height: 100%; overflow: hidden }`). The navbar therefore stays in
+place no matter how long the page becomes, and the vertical rhythm of the home
+page is tight enough that one writer plus one reader still fits into the default
+window without a scrollbar.
+
+The native scrollbar of the content area is hidden
+(`.app-main { scrollbar-width: none }` and `::-webkit-scrollbar { width: 0 }`).
+Once the page is too long to fit, a thin scrollbar without a border appears on
+the right edge instead: `.app-scrollbar` is 4px wide, round and translucent.
+`App.vue` listens to the `scroll` event of the content area and keeps the
+length and the position of the indicator in sync - it shows up while the page
+is scrolled and fades away 0.8 seconds after the scrolling stopped. It only
+lights up when the page really moved; a scroll event without a change of the
+position (the content grows in the background) leaves it invisible. A
+`ResizeObserver` and a `MutationObserver` keep the length of the indicator
+in sync when the content grows.
+
+The navbar carries a second entry next to `Channels`: `About`. It opens the hash
+route `/about` (`views/About.vue`); the entry of the page that is open is
+highlighted.
+
+The version on that page is **not** a number that is written into the bundle:
+the main process exposes the new `app:version` channel (the whitelist is still
+the single `shared/channels.json`), which returns `app.getVersion()` together
+with the description, the license and the author of the manifest, and the
+renderer reads it through `api.app.version()`. The page therefore always shows
+the version of the build that is actually running. The same call reports the
+runtime (Electron / Chromium / Node.js / platform / architecture); the manifest
+is read from `app.getAppPath()`, which is inside the asar in a packaged build
+and read transparently by the file system of Electron. Current version: **1.0.1**.
+
+The scrollable areas inside the dialogs (the file trees) use a 6px thin
+scrollbar of the same look, built with `::-webkit-scrollbar`. The global
+`scrollbar-width` is deliberately not used: a value other than auto switches
+off the `::-webkit-scrollbar` rules and Chrome would use its own thin
+scrollbar, which is 11px wide.
 
 ---
 
 ## 5. Core flows
 
-### 5.1 `createChannel(name, localDataFolder?)`
+### 5.1 `createChannel(name, localDataFolder?, description?)`
 
 ```
 name required
@@ -319,7 +364,7 @@ after each reader sync: _propagateRemoteDeletions(id)
     mirrored before and are gone from the drive → update the manifest
 ```
 
-### 5.4 `joinChannel(id, localDataFolder?)` (reader)
+### 5.4 `joinChannel(id, localDataFolder?, description?)` (reader)
 
 ```
 id must match /^[0-9a-f]{64}$/i, otherwise it is rejected
@@ -378,6 +423,17 @@ renderer (Vue) → store/channel.ts → api.ts → window.electron.ipcRenderer.i
 CRUD and status handlers return the fresh snapshot, so the UI never has to poll.
 Exceptions: `channel:clear` (no return value), `channel:addFile`, `file:rename`
 and `file:delete` (booleans).
+
+
+### 5.9 Channel descriptions and the role groups (home page)
+
+- **Description**: metadata of a channel, at most 500 characters, for writers and readers alike. It is a note of the local view and is **not written into the Hyperdrive** (the drive only carries the shared content) - it lives in `channels[id].description` of `~/.hyperdistribute/config.json`.
+  - `channel:create` and `channel:join` accept it as an optional argument.
+  - Changing it uses the dedicated IPC channel `channel:setDescription`; an empty string clears it.
+  - The validation has two layers: `validateChannelDescription()` in the main process (type / length) and `normalizeChannelDescription()` in the backend (trim / type / length).
+  - **A failed write is rolled back**: the in-memory value and the configuration value go back to the old note and the main process throws the error to the renderer (toast) - the UI never claims a note was saved that a restart would lose.
+- **Groups**: the home page splits the channels by role - the writer group first, the reader group second. The groups come from the `channelGroups` computed property of the renderer; the backend data is not touched.
+- **Both list payloads must be equal**: the status snapshot (the answer of `channel:list`) and the status broadcast that arrives every five seconds (`channel:status`) are built by the same `_statusEntry()` of the backend. An earlier version left the description out of the broadcast, so the note vanished from the UI a few seconds later - the two payloads must not be written twice.
 
 ---
 

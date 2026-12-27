@@ -29,13 +29,35 @@ declare global {
   }
 }
 
+// The information about the running build - it is filled in by the main
+// process, so it always matches the application that is actually running.
+export interface AppVersionInfo {
+  version: string;
+  description: string;
+  license: string;
+  author: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+  arch: string;
+}
+
 export const api = {
+  app: {
+    version: () =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.APP_VERSION) as Promise<AppVersionInfo>,
+  },
   channel: {
     list: () => window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LIST),
-    create: (name: string, localDataFolder?: string) =>
-      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder }),
-    join: (id: string, localDataFolder: string) =>
-      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_JOIN, { id, localDataFolder }),
+    create: (name: string, localDataFolder?: string, description?: string) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder, description }),
+    join: (id: string, localDataFolder: string, description?: string) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_JOIN, { id, localDataFolder, description }),
+    // Sets the description of a channel - a short note that tells several
+    // channels apart. An empty description clears it.
+    setDescription: (id: string, description: string) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_SET_DESCRIPTION, { id, description }),
     leave: (id: string, deleteLocalData = false) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id, deleteLocalData }),
     delete: (id: string) =>

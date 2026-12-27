@@ -1,6 +1,6 @@
 {
   "name": "hyperdistribute-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "HyperDistribute P2P Channel Desktop GUI",
   "main": "dist-electron/index.js",
   "author": "xtrader",

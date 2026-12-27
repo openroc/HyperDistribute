@@ -65,6 +65,9 @@ function loadConfig() {
   return cfg;
 }
 
+// Writes the configuration. Returns true when the file was written, false
+// when the write failed - a caller that has to report the failure to the
+// user (the description of a channel, for example) needs to know.
 function saveConfig(cfg) {
   ensureDir(resolve(homedir(), '.hyperdistribute'));
   // Write to a temp file first and rename it into place, so a crash mid-write
@@ -73,9 +76,11 @@ function saveConfig(cfg) {
   try {
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
     fs.renameSync(tmp, CONFIG_PATH);
+    return true;
   } catch (err) {
     try { fs.unlinkSync(tmp); } catch (_) { }
     console.error(`Failed to save config to ${CONFIG_PATH}:`, err.message);
+    return false;
   }
 }
 

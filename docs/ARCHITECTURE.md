@@ -96,7 +96,7 @@ H:\code\hyperdistribute
 ### 4.1 `shared/` — 共享常量
 
 - `shared/channels.json`：**IPC 频道名的唯一来源**。
-  - `IPC_CHANNELS`：Channel CRUD、`peer:connected`、`app:quit`、`dialog:selectFolder`、`file:delete`。
+  - `IPC_CHANNELS`：Channel CRUD、`peer:connected`、`app:quit`、`app:version`、`dialog:selectFolder`、`file:delete`。
   - `WINDOW_CHANNELS`：`close-window` / `minimize-window` / `maximize-window`。
   - `LOG_CHANNEL`：`renderer:log`。
 - `shared/index.js`：`CHANNEL_ROLE`（`writer` / `reader`）、`CHANNEL_STATUS`（`stopped` / `starting` / `running` / `stopping`）、`DEFAULT_CONFIG_PATH` / `DEFAULT_DATA_PATH`，并从 `channels.json` 再导出上面三组频道名。
@@ -125,6 +125,7 @@ H:\code\hyperdistribute
       "role": "writer" | "reader",
       "storage": "<dataPath>/storage_<timestamp>",  // corestore 数据库目录
       "localDataFolder": "<本地目录>",     // 镜像落地目录
+      "description": "<频道描述>",        // 可选备注（≤500 字），writer / reader 都有
       "wasRunning": true                // 上次退出时是否在运行 → 下次自动启动
     }
   }
@@ -198,7 +199,7 @@ startTime, writerChain / readerChain（同步串行链）
   - 开发：`<repo>/desktop/../backend/src/lib/channel.js`；
   - 生产：`app.asar/vendor/backend/src/lib/channel.js` → `resources/vendor/...` → `<app>/../backend/...` 兜底（C1/H9）。
 - **事件转发**：`status` → `channel:status`，`peer:connected` → `peer:connected`。
-- **IPC handler**（invoke 型）：`channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath`、`dialog:selectFolder`、`file:rename`、`file:delete`、`app:quit`。
+- **IPC handler**（invoke 型）：`channel:list/create/join/leave/delete/start/stop/info/clear/addFile/getLocalPath/setDescription`、`dialog:selectFolder`、`file:rename`、`file:delete`、`app:quit`。
 - **单向 IPC（send 型）**：`renderer:log`、`minimize-window`、`maximize-window`、`close-window`。
 - **注册幂等**：`handle()` / `listen()` 先移除同名旧 handler / listener，因此 `setupIpcHandlers()` 可重复执行（macOS 复活路径需要）。
 - **入参校验** `validateChannelPayload`：必填字段非空 + 任意字符串字段长度 ≤ 10000；`channel:addFile` 额外用 `isValidFileContent()` 校验负载类型与体积（≤ 10 MB）。
@@ -222,17 +223,18 @@ window.electron.window.close / minimize / maximize
 | 文件 | 职责 |
 |------|------|
 | `main.ts` | 创建 Vue app，装配 Pinia、Router，**本地引入 bootstrap CSS/JS**，挂载 `#app` |
-| `App.vue` | 无边框顶栏（`-webkit-app-region: drag`）+ 最小化/最大化/关闭按钮 |
-| `router/index.ts` | hash 路由，仅一条 `/` → `Channels` |
-| `lib/api.ts` | `IPC_CHANNELS` 常量副本、`window.electron` 全局类型声明、`api.channel.*` 封装 |
+| `App.vue` | 无边框顶栏（`-webkit-app-region: drag`）+ 最小化/最大化/关闭按钮；**固定框架**：顶栏固定，页面内容在自己的框里滚动；顶栏右侧是 `Channels` 与 `About` 两个入口（当前页高亮） |
+| `router/index.ts` | hash 路由：`/` → `Channels`，`/about` → `About` |
+| `lib/api.ts` | `IPC_CHANNELS` 常量副本、`window.electron` 全局类型声明、`api.channel.*` 与 `api.app.version` 封装 |
 | `store/channel.ts` | Pinia store：`channels` / `currentChannelId` 与操作方法；`listenStatus()` 订阅主进程推送的状态 |
-| `views/Channels.vue` | 频道表格 + Create/Join/Info 三个 Modal + Toast + 自定义确认弹窗 + 文件重命名/删除 |
+| `views/Channels.vue` | 首页频道卡片（按角色分组：writer 组在前、reader 组在后）+ 每个频道的描述行与描述编辑器 + Create/Join/Info 三个 Modal + Toast + 自定义确认弹窗 + 文件重命名/删除 |
+| `views/About.vue` | About 页面：本次构建的版本号、许可证、作者、运行时（Electron/Chromium/Node.js/平台/架构）与本次更新内容 |
 
 ---
 
 ## 5. 核心流程
 
-### 5.1 创建频道 `createChannel(name, localDataFolder?)`
+### 5.1 创建频道 `createChannel(name, localDataFolder?, description?)`
 
 ```
 用户输入名称
@@ -309,7 +311,7 @@ manifest: <dataPath>/manifests/<channelId>.json   ← 记录"已同步到本地"
     → 更新 manifest
 ```
 
-### 5.4 加入频道 `joinChannel(id, localDataFolder?)`（reader 路径）
+### 5.4 加入频道 `joinChannel(id, localDataFolder?, description?)`（reader 路径）
 
 ```
 id 必须匹配 /^[0-9a-f]{64}$/i，否则拒绝并提示"需要 64 位 hex drive key"
@@ -384,6 +386,31 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 例外：`channel:clear` 无返回值、`channel:addFile` 返回布尔值、`file:rename` / `file:delete` 返回布尔值 —— 这几个 handler 不返回快照，前端需依赖 `channel:status` 推送或自行重新拉取。
 
 白名单只有一份：`shared/channels.json` 同时被主进程、preload、渲染层 import；不在其中的频道（如已删除的 `config:get` / `config:set`）在 preload 侧直接被忽略或 `Promise.reject`。
+
+
+### 5.9 频道描述与角色分组（首页）
+
+- **描述**：频道的一项元数据，最多 500 字，writer 与 reader 都有。它是本机视角的备注，**不写入 Hyperdrive**（drive 只承载共享内容），而是存在 `~/.hyperdistribute/config.json` 的 `channels[id].description`。
+  - 创建（`channel:create`）与加入（`channel:join`）都能带上描述，都是可选参数。
+  - 修改走独立 IPC 频道 `channel:setDescription`，空字符串表示清除。
+  - 校验分两层：主进程 `validateChannelDescription()`（类型 / 长度）与后端 `normalizeChannelDescription()`（trim / 类型 / 长度）。
+  - **写盘失败会回滚**：内存值与配置值一起恢复旧值，主进程把错误抛给渲染层（toast），不会出现"界面显示已保存、重启后却消失"。
+- **分组**：首页按角色分成两组——writer 组在前、reader 组在后；分组来自渲染层的 `channelGroups` 计算属性，不改动后端数据。
+- **两个列表负载必须一致**：状态快照（`channel:list` 的返回）与每 5 秒的状态广播（`channel:status`）由后端同一个 `_statusEntry()` 构造。早期版本里广播负载漏了 `description`，描述会在几秒后从界面上消失——这两个负载不允许各写一份。
+
+### 5.11 About 页面与版本号
+
+- 顶栏在 `Channels` 右侧多了一个 `About` 入口，点击进入 hash 路由 `/about`（`views/About.vue`）；当前所在页面的入口会高亮。
+- 页面上的版本号**不是写死在渲染层里的**：主进程新增 `app:version` 频道（白名单仍在 `shared/channels.json` 这一个来源里），返回 `app.getVersion()` 以及 `package.json` 里的 description / license / author，渲染层通过 `api.app.version()` 读取。因此显示的永远是**正在运行的那个构建**的版本，改版本号只需要改 `package.json`。
+- 同一个频道顺带返回运行时信息（Electron / Chromium / Node.js / 平台 / 架构），主进程读的是 `app.getAppPath()` 下的 `package.json`——打包后它在 asar 里，Electron 的文件系统会透明地读出来。
+- 当前版本：**1.0.1**（`package.json`、`backend/package.json` 与工作区 lockfile 同步）。
+
+### 5.10 窗口是固定框架（顶栏不随页面滚动）
+
+- `#app`（`.app-shell`）是 `height: 100vh` 的 flex 列：顶栏 `flex: 0 0 auto` 固定在顶部，`<main class="app-main">` 占据剩余高度并**自己滚动**（`overflow-y: auto`）。`index.html` 同时把 `html, body` 设为 `height: 100%` + `overflow: hidden`，文档本身永不滚动。
+- 早期版本里 `#app` 用的是 `min-vh-100`，顶栏是普通流式元素：页面一旦超过窗口高度，整页滚动，顶栏被一起卷走。现在顶栏在任何频道数量下都不会移位。
+- 首页的竖向间距（padding / gap）经过收紧：默认窗口 1200×800 下「一个 writer + 一个 reader」的内容高度落在可视区之内，不出现滚动条；频道更多时只滚动内容区。
+- 内容区的原生滚动条是**隐藏**的（`.app-main { scrollbar-width: none }` + `::-webkit-scrollbar { width: 0 }`）：频道多到需要滚动时，右侧只出现一条**细的、无边框的指示条**（`.app-scrollbar`，4px 宽、圆角、半透明白），由 `App.vue` 监听 `scroll` 事件计算长度与位置，**只有页面真正发生位移时才会亮起**，停止滚动 0.8 秒后淡出；频道在后台到齐导致内容变高时，指示条的长度也会自动跟着 `ResizeObserver` / `MutationObserver` 更新。弹窗内部的滚动区（文件树等）用 `::-webkit-scrollbar` 统一成 6px 的细滚动条（全局不使用 `scrollbar-width`，否则 Chrome 会改用它自带的 11px 细滚动条并让 `::-webkit-scrollbar` 失效）。
 
 ---
 
@@ -589,6 +616,7 @@ start <id>
 | 额外 | — | `createChannel` 同名覆盖不再 rmSync 旧 storage（改名保留） |
 | 额外 | — | HOME 指向空目录时 Chromium 启动即崩 → `ensureHomeSkeleton()` 预建目录骨架 |
 | 额外 | — | IPC 频道名单三处重复定义 → 收敛到 `shared/channels.json` 单一来源，删除 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 死频道 |
+| 额外 | — | v1.0.1：新增 About 页面（顶栏 `Channels` 右侧入口）与 `app:version` 频道，版本号由主进程上报；版本号统一升到 1.0.1 |
 
 ---
 

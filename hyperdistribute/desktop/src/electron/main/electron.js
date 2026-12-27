@@ -84,8 +84,25 @@ function resolveAppIconPath() {
   return null;
 }
 
+// Reads the manifest of the application. The About page shows the version and
+// the metadata of this build - in the packaged application the manifest lives
+// inside the archive, which the file system of Electron reads transparently.
+function readAppManifest() {
+  try {
+    const file = join(app.getAppPath(), 'package.json');
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    console.error('[electron.js] Could not read the manifest of the application:', err.message);
+    return {};
+  }
+}
+
 // Maximum size of a file that may be added through the IPC bridge.
 const MAX_FILE_CONTENT_BYTES = 10 * 1024 * 1024;
+
+// Maximum length of the description of a channel - a short note that helps
+// the user to tell several channels apart.
+const MAX_CHANNEL_DESCRIPTION_LENGTH = 500;
 
 const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = channels;
 
@@ -237,6 +254,17 @@ async function setupIpcHandlers() {
 
     handle(IPC_CHANNELS.CHANNEL_LIST, async () => channelService.getStatusSnapshot());
 
+    // The description of a channel is optional. It is checked here as well,
+    // so the user gets a precise message instead of a generic failure.
+    function validateChannelDescription(description) {
+      if (description === undefined || description === null || description === '') return null;
+      if (typeof description !== 'string') return 'The description must be a string';
+      if (description.length > MAX_CHANNEL_DESCRIPTION_LENGTH) {
+        return `The description must not be longer than ${MAX_CHANNEL_DESCRIPTION_LENGTH} characters`;
+      }
+      return null;
+    }
+
     function validateChannelPayload(payload, requiredFields) {
       if (!payload || typeof payload !== 'object') return 'Invalid payload';
       for (const field of requiredFields) {
@@ -253,22 +281,26 @@ async function setupIpcHandlers() {
       return null;
     }
 
-    handle(IPC_CHANNELS.CHANNEL_CREATE, async (event, { name, localDataFolder }) => {
+    handle(IPC_CHANNELS.CHANNEL_CREATE, async (event, { name, localDataFolder, description }) => {
       const validationError = validateChannelPayload({ name, localDataFolder }, ['name']);
       if (validationError) throw new Error(validationError);
+      const descriptionError = validateChannelDescription(description);
+      if (descriptionError) throw new Error(descriptionError);
       // The backend reports why a channel could not be created - the error
       // must reach the user instead of being swallowed.
-      const result = await channelService.createChannel(name, localDataFolder);
+      const result = await channelService.createChannel(name, localDataFolder, description);
       if (!result || result.ok !== true) {
         throw new Error((result && result.error) || `Could not create channel "${name}"`);
       }
       return channelService.getStatusSnapshot();
     });
 
-    handle(IPC_CHANNELS.CHANNEL_JOIN, async (event, { id, localDataFolder }) => {
+    handle(IPC_CHANNELS.CHANNEL_JOIN, async (event, { id, localDataFolder, description }) => {
       const validationError = validateChannelPayload({ id, localDataFolder }, ['id', 'localDataFolder']);
       if (validationError) throw new Error(validationError);
-      const joined = await channelService.joinChannel(id, localDataFolder);
+      const descriptionError = validateChannelDescription(description);
+      if (descriptionError) throw new Error(descriptionError);
+      const joined = await channelService.joinChannel(id, localDataFolder, description);
       if (!joined) throw new Error(`Could not join channel "${id}"`);
       return channelService.getStatusSnapshot();
     });
@@ -333,6 +365,21 @@ async function setupIpcHandlers() {
       return true;
     });
 
+    // Sets the description of a channel. Both roles support it - a writer
+    // publishes content and a reader only receives it, but both need a note
+    // that tells several channels apart. An empty description clears it.
+    handle(IPC_CHANNELS.CHANNEL_SET_DESCRIPTION, async (event, { id, description }) => {
+      const validationError = validateChannelPayload({ id }, ['id']);
+      if (validationError) throw new Error(validationError);
+      const descriptionError = validateChannelDescription(description);
+      if (descriptionError) throw new Error(descriptionError);
+      const result = channelService.setChannelDescription(id, description || '');
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not set the description of "${id}"`);
+      }
+      return channelService.getStatusSnapshot();
+    });
+
     handle(IPC_CHANNELS.CHANNEL_CLEAR, async (event, { id, clearType }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
@@ -384,6 +431,23 @@ async function setupIpcHandlers() {
         throw new Error((result && result.error) || `Could not delete "${filePath}"`);
       }
       return true;
+    });
+
+    // The information about this build: the About page shows the version
+    // of the application and the runtime it is built on.
+    handle(IPC_CHANNELS.APP_VERSION, async () => {
+      const manifest = readAppManifest();
+      return {
+        version: app.getVersion(),
+        description: manifest.description || '',
+        license: manifest.license || '',
+        author: manifest.author || '',
+        electron: process.versions.electron || '',
+        chrome: process.versions.chrome || '',
+        node: process.versions.node || '',
+        platform: process.platform || '',
+        arch: process.arch || '',
+      };
     });
 
     handle(IPC_CHANNELS.APP_QUIT, async () => {

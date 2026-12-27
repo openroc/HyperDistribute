@@ -32,6 +32,9 @@ export interface ChannelInfo {
   id: string;
   name: string;
   role: 'writer' | 'reader';
+  // A short note that tells several channels apart. It is optional and may
+  // be empty.
+  description?: string;
   status: string;
   storage: string;
   localDataFolder: string;
@@ -89,18 +92,27 @@ export const useChannelStore = defineStore('channel', () => {
     channels.value = result as ChannelInfo[];
   }
 
-  async function createChannel(name: string, localDataFolder?: string) {
+  async function createChannel(name: string, localDataFolder?: string, description?: string) {
     const electron = getElectron();
     if (!electron) throw new Error('IPC not available');
-    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder });
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder, description });
     channels.value = result as ChannelInfo[];
   }
 
-  async function joinChannel(id: string, localDataFolder: string) {
+  async function joinChannel(id: string, localDataFolder: string, description?: string) {
     const electron = getElectron();
     if (!electron) throw new Error('IPC not available');
-    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_JOIN, { id, localDataFolder });
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_JOIN, { id, localDataFolder, description });
     channels.value = result as ChannelInfo[];
+  }
+
+  // Sets the description of a channel. An empty description clears it.
+  async function setChannelDescription(id: string, description: string) {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_SET_DESCRIPTION, { id, description });
+    channels.value = result as ChannelInfo[];
+    return result;
   }
 
   // Leaves a reader channel. The channel is removed from this machine; the
@@ -188,6 +200,7 @@ export const useChannelStore = defineStore('channel', () => {
     fetchChannels,
     createChannel,
     joinChannel,
+    setChannelDescription,
     leaveChannel,
     deleteChannel,
     startChannel,

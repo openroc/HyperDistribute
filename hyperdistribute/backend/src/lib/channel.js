@@ -19,6 +19,10 @@ const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
 const DEFAULT_FILE_LIST_LIMIT = 100;
 const MAX_FILE_LIST_LIMIT = 1000;
 
+// The description of a channel is a short note that helps the user to tell
+// several channels apart. It is optional, may be empty and is capped.
+const MAX_CHANNEL_DESCRIPTION_LENGTH = 500;
+
 // Folder size is measured asynchronously. The status poll runs every 5 seconds
 // and a synchronous recursive scan blocks the event loop on large folders.
 async function getFolderSize(folder) {
@@ -237,6 +241,26 @@ function isStorageLockError(err) {
   return message.includes('File descriptor could not be locked');
 }
 
+// Normalizes the description of a channel.
+//
+// The description is optional metadata: an empty value is valid (it clears
+// the description) and a value that is not a string is refused - the
+// configuration file must only contain a string here.
+function normalizeChannelDescription(description) {
+  if (description === undefined || description === null) return { ok: true, value: '' };
+  if (typeof description !== 'string') {
+    return { ok: false, error: 'The channel description must be a string.' };
+  }
+  const value = description.trim();
+  if (value.length > MAX_CHANNEL_DESCRIPTION_LENGTH) {
+    return {
+      ok: false,
+      error: `The channel description must not be longer than ${MAX_CHANNEL_DESCRIPTION_LENGTH} characters.`,
+    };
+  }
+  return { ok: true, value };
+}
+
 // Remove getRandomPort since we no longer need DHT
 
 class ChannelService extends EventEmitter {
@@ -289,6 +313,9 @@ class ChannelService extends EventEmitter {
           id,
           name: info.name,
           role: info.role,
+          // A channel that was created before the description existed has
+          // none - the empty string is the same as "no description".
+          description: typeof info.description === 'string' ? info.description : '',
           key: info.key,
           storage: info.storage,
           localDataFolder: info.localDataFolder,
@@ -489,30 +516,41 @@ class ChannelService extends EventEmitter {
     return { peers: connections, peersDiscovered: discovered };
   }
 
+  // One entry of the channel list.
+  //
+  // The snapshot (the answer of the "list" request) and the periodic status
+  // broadcast (the update that the UI receives every few seconds) must carry
+  // the same fields - two separate payloads drift apart and the UI silently
+  // loses everything that only one of them has.
+  _statusEntry(id, inst) {
+    const version = inst.drive ? (inst.drive.version || 0) : 0;
+    const { peers, peersDiscovered } = this._peerCounts(inst);
+    const time = inst.startTime
+      ? Math.floor((Date.now() - inst.startTime) / 1000 / 60)
+      : 0;
+    const size = inst.localDataFolder ? this._getCachedFolderSize(id, inst.localDataFolder) : 0;
+    return {
+      id,
+      name: inst.name,
+      role: inst.role,
+      description: inst.description || '',
+      status: inst.status,
+      storage: inst.storage,
+      localDataFolder: inst.localDataFolder,
+      size,
+      version,
+      peers,
+      peersDiscovered,
+      time,
+    };
+  }
+
   _updateStatus() {
     try {
       const data = [];
       this.instances.forEach((inst, id) => {
         try {
-          const version = inst.drive ? (inst.drive.version || 0) : 0;
-          const { peers, peersDiscovered } = this._peerCounts(inst);
-          const time = inst.startTime
-            ? Math.floor((Date.now() - inst.startTime) / 1000 / 60)
-            : 0;
-          const size = inst.localDataFolder ? this._getCachedFolderSize(id, inst.localDataFolder) : 0;
-          data.push({
-            id,
-            name: inst.name,
-            role: inst.role,
-            status: inst.status,
-            storage: inst.storage,
-            localDataFolder: inst.localDataFolder,
-            size,
-            version,
-            peers,
-            peersDiscovered,
-            time,
-          });
+          data.push(this._statusEntry(id, inst));
         } catch (_) { }
       });
       // Dirty-flag: only emit if data changed
@@ -530,25 +568,7 @@ class ChannelService extends EventEmitter {
     const data = [];
     this.instances.forEach((inst, id) => {
       try {
-        const version = inst.drive ? (inst.drive.version || 0) : 0;
-        const { peers, peersDiscovered } = this._peerCounts(inst);
-        const time = inst.startTime
-          ? Math.floor((Date.now() - inst.startTime) / 1000 / 60)
-          : 0;
-        const size = inst.localDataFolder ? this._getCachedFolderSize(id, inst.localDataFolder) : 0;
-        data.push({
-          id,
-          name: inst.name,
-          role: inst.role,
-          status: inst.status,
-          storage: inst.storage,
-          localDataFolder: inst.localDataFolder,
-          size,
-          version,
-          peers,
-          peersDiscovered,
-          time,
-        });
+        data.push(this._statusEntry(id, inst));
       } catch (_) { }
     });
     return data;
@@ -556,8 +576,13 @@ class ChannelService extends EventEmitter {
 
   // ========== Channel CRUD ==========
 
-  async createChannel(name, localDataFolder) {
+  async createChannel(name, localDataFolder, description) {
     const channelName = typeof name === 'string' ? name.trim() : '';
+    const normalizedDescription = normalizeChannelDescription(description);
+    if (!normalizedDescription.ok) {
+      this.log(`createChannel rejected: ${normalizedDescription.error}`);
+      return { ok: false, error: normalizedDescription.error };
+    }
     // The name is used as a folder name below the data directory - it must
     // not be able to point somewhere else.
     const nameError = validateChannelName(channelName);
@@ -646,13 +671,18 @@ class ChannelService extends EventEmitter {
         role: CHANNEL_ROLE.WRITER,
         storage: storageFolder,
         localDataFolder,
+        description: normalizedDescription.value,
       };
 
       if (!this.cfg.default_channel_id) {
         this.cfg.default_channel_id = channelId;
       }
 
-      saveConfig(this.cfg);
+      if (saveConfig(this.cfg) === false) {
+        // The channel works, but it is not written to the configuration - it
+        // would be gone after a restart of the application.
+        this.log(`The configuration could not be written - the channel "${channelName}" is not persisted.`);
+      }
 
       this.instances.set(channelId, {
         status: CHANNEL_STATUS.STOPPED,
@@ -662,6 +692,7 @@ class ChannelService extends EventEmitter {
         key: channelId,
         storage: storageFolder,
         localDataFolder,
+        description: normalizedDescription.value,
         drive: null,
         swarm: null,
         discovery: null,
@@ -992,8 +1023,13 @@ class ChannelService extends EventEmitter {
     this.emit('status', this._getStatusSnapshot());
   }
 
-  async joinChannel(id, localDataFolder) {
+  async joinChannel(id, localDataFolder, description) {
     id = String(id || '').trim();
+    const normalizedDescription = normalizeChannelDescription(description);
+    if (!normalizedDescription.ok) {
+      this.log(`joinChannel rejected: ${normalizedDescription.error}`);
+      return false;
+    }
     if (!/^[0-9a-f]{64}$/i.test(id)) {
       this.log(`Invalid channel id "${id}". Expected a 64 character hex drive key.`);
       return false;
@@ -1013,6 +1049,7 @@ class ChannelService extends EventEmitter {
         name,
         role: CHANNEL_ROLE.READER,
         key: id,
+        description: normalizedDescription.value,
         storage: storageFolder,
         localDataFolder: null,
         drive: null,
@@ -1031,12 +1068,24 @@ class ChannelService extends EventEmitter {
         role: CHANNEL_ROLE.READER,
         storage: storageFolder,
         localDataFolder: null,
+        description: normalizedDescription.value,
       };
-      saveConfig(this.cfg);
+      if (saveConfig(this.cfg) === false) {
+        this.log(`The configuration could not be written - the channel "${name}" is not persisted.`);
+      }
       this.log(`Registered unknown channel ${id} as reader (${name}).`);
     } else if (inst.role === CHANNEL_ROLE.WRITER) {
       this.log(`Channel "${inst.name}" is a local writer channel - start it instead of joining it.`);
       return false;
+    }
+
+    // A description that was given for a channel that is already known is
+    // applied right away - the reader keeps its name and gets the note.
+    if (normalizedDescription.value) {
+      const applied = this._applyDescription(id, normalizedDescription.value);
+      if (!applied.ok) {
+        this.log(`Could not store the description of "${id}": ${applied.error}`);
+      }
     }
 
     // The join of a channel is serialized with its start: a join and a start
@@ -1492,6 +1541,49 @@ class ChannelService extends EventEmitter {
     return this._getStatusSnapshot();
   }
 
+  // Sets (or clears) the description of a channel.
+  //
+  // The description is stored in the configuration, so it survives a restart
+  // of the application. An empty description clears it.
+  setChannelDescription(id, description) {
+    const inst = this.instances.get(id);
+    if (!inst) return { ok: false, error: 'Channel not found' };
+    const normalized = normalizeChannelDescription(description);
+    if (!normalized.ok) return normalized;
+    const applied = this._applyDescription(id, normalized.value);
+    if (!applied.ok) return applied;
+    this.emit('status', this._getStatusSnapshot());
+    return { ok: true, description: normalized.value };
+  }
+
+  // Writes the description into the instance and into the configuration.
+  //
+  // The configuration is the durable place: a channel that was described
+  // keeps its note after a restart of the application. When the file cannot
+  // be written the failure is reported - the user must not be told that the
+  // note was saved when it was not.
+  _applyDescription(id, value) {
+    const inst = this.instances.get(id);
+    if (!inst) return { ok: false, error: 'Channel not found' };
+    const channelConfig = this.cfg.channels[id];
+    if (!channelConfig) {
+      return { ok: false, error: 'Channel not found' };
+    }
+    // The old values are kept: when the file cannot be written the channel
+    // goes back to the note that is really on the disk. The UI must not show
+    // a description that a restart would lose.
+    const previousInstanceValue = inst.description;
+    const previousConfigValue = channelConfig.description;
+    inst.description = value;
+    channelConfig.description = value;
+    if (saveConfig(this.cfg) === false) {
+      inst.description = previousInstanceValue;
+      channelConfig.description = previousConfigValue;
+      return { ok: false, error: 'The description could not be saved to the configuration.' };
+    }
+    return { ok: true, description: value };
+  }
+
   // Full information about one channel for the "Channel Info" dialog.
   //
   // The dialog shows two different things and must never mix them up:
@@ -1516,6 +1608,7 @@ class ChannelService extends EventEmitter {
       id: inst.id,
       name: inst.name,
       role: inst.role,
+      description: inst.description || '',
       status: inst.status,
       storage: inst.storage,
       localDataFolder: inst.localDataFolder,

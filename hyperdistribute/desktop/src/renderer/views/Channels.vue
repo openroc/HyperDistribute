@@ -1,7 +1,7 @@
 <!-- desktop/src/renderer/views/Channels.vue -->
 
 <template>
-  <div class="container-fluid p-4">
+  <div class="container-fluid p-4 home-page">
     <!-- Toast -->
     <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index:99999">
       <div id="appToast" class="toast" role="alert">
@@ -49,58 +49,78 @@
       </div>
     </section>
 
-    <!-- One card per channel -->
-    <section v-if="store.channels.length" class="home-grid">
-      <article v-for="ch in store.channels" :key="ch.id" class="ch-card">
-        <div class="ch-card-head">
-          <div class="ch-logo"><i class="bi bi-hdd-network"></i></div>
-          <div class="ch-head-text min-w-0">
-            <div class="d-flex align-items-center gap-2 min-w-0">
-              <h3 class="ch-name text-truncate" :title="ch.name">{{ ch.name }}</h3>
-              <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ ch.role }}</span>
-            </div>
-            <div class="ch-id-row">
-              <code class="ch-id" :title="ch.id">{{ ch.id }}</code>
-              <button class="btn btn-sm ch-copy" title="Copy ID" @click="copyToClipboard(ch.id, 'Channel ID')">
-                <i class="bi bi-clipboard"></i>
-              </button>
-            </div>
+    <!-- The channels, grouped by their role: a writer publishes content,
+         a reader only receives it. Both roles carry a description that
+         tells several channels apart. -->
+    <section v-if="store.channels.length" class="home-groups">
+      <template v-for="group in channelGroups" :key="group.key">
+        <div v-if="group.channels.length" class="home-group">
+          <div class="home-group-head">
+            <h3 class="home-group-title"><i class="bi" :class="group.icon"></i> {{ group.title }}</h3>
+            <span class="home-group-count">{{ group.channels.length }}</span>
           </div>
-          <span class="ch-status" :class="statusPillClass(ch.status)">
-            <span class="ch-status-dot"></span>{{ ch.status }}
-          </span>
-        </div>
+          <div class="home-grid">
+            <article v-for="ch in group.channels" :key="ch.id" class="ch-card">
+              <div class="ch-card-head">
+                <div class="ch-logo"><i class="bi bi-hdd-network"></i></div>
+                <div class="ch-head-text min-w-0">
+                  <div class="d-flex align-items-center gap-2 min-w-0">
+                    <h3 class="ch-name text-truncate" :title="ch.name">{{ ch.name }}</h3>
+                    <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ ch.role }}</span>
+                  </div>
+                  <div class="ch-id-row">
+                    <code class="ch-id" :title="ch.id">{{ ch.id }}</code>
+                    <button class="btn btn-sm ch-copy" title="Copy ID" @click="copyToClipboard(ch.id, 'Channel ID')">
+                      <i class="bi bi-clipboard"></i>
+                    </button>
+                  </div>
+                </div>
+                <span class="ch-status" :class="statusPillClass(ch.status)">
+                  <span class="ch-status-dot"></span>{{ ch.status }}
+                </span>
+              </div>
 
-        <div class="ch-metrics">
-          <div class="ch-metric"><span>Size</span><strong>{{ formatSize(ch.size) }}</strong></div>
-          <div class="ch-metric"><span>Version</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
-          <div class="ch-metric" title="The peers that are connected to this channel right now."><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
-          <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
-        </div>
+              <div class="ch-metrics">
+                <div class="ch-metric"><span>Size</span><strong>{{ formatSize(ch.size) }}</strong></div>
+                <div class="ch-metric"><span>Version</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
+                <div class="ch-metric" title="The peers that are connected to this channel right now."><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
+                <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
+              </div>
 
-        <div class="ch-folder" :title="ch.localDataFolder || ''">
-          <i class="bi bi-folder2-open"></i>
-          <span class="text-truncate">{{ ch.localDataFolder || '—' }}</span>
-        </div>
+              <div class="ch-folder" :title="ch.localDataFolder || ''">
+                <i class="bi bi-folder2-open"></i>
+                <span class="text-truncate">{{ ch.localDataFolder || '—' }}</span>
+              </div>
 
-        <div class="ch-actions">
-          <button v-if="ch.status === 'stopped'" class="btn btn-sm btn-success" @click="startChannel(ch)">
-            <i class="bi bi-play-fill"></i> Start
-          </button>
-          <button v-else class="btn btn-sm btn-warning" @click="stopChannel(ch)">
-            <i class="bi bi-stop-fill"></i> Stop
-          </button>
-          <button class="btn btn-sm btn-outline-info" @click="showChannelInfo(ch)">
-            <i class="bi bi-info-circle"></i> Info
-          </button>
-          <button v-if="ch.role === 'reader'" class="btn btn-sm btn-outline-danger" @click="confirmLeave(ch)">
-            <i class="bi bi-box-arrow-left"></i> Leave
-          </button>
-          <button class="btn btn-sm btn-outline-danger ch-delete" @click="confirmDelete(ch)">
-            <i class="bi bi-trash"></i> Delete
-          </button>
+              <div class="ch-desc" :title="ch.description || ''">
+                <i class="bi bi-chat-left-text"></i>
+                <span class="text-truncate" :class="{ 'text-muted': !ch.description }">{{ ch.description || 'No description yet' }}</span>
+                <button class="btn btn-sm ch-desc-btn" title="Edit description" @click="openDescriptionEditor(ch)">
+                  <i class="bi bi-text-paragraph"></i>
+                </button>
+              </div>
+
+              <div class="ch-actions">
+                <button v-if="ch.status === 'stopped'" class="btn btn-sm btn-success" @click="startChannel(ch)">
+                  <i class="bi bi-play-fill"></i> Start
+                </button>
+                <button v-else class="btn btn-sm btn-warning" @click="stopChannel(ch)">
+                  <i class="bi bi-stop-fill"></i> Stop
+                </button>
+                <button class="btn btn-sm btn-outline-info" @click="showChannelInfo(ch)">
+                  <i class="bi bi-info-circle"></i> Info
+                </button>
+                <button v-if="ch.role === 'reader'" class="btn btn-sm btn-outline-danger" @click="confirmLeave(ch)">
+                  <i class="bi bi-box-arrow-left"></i> Leave
+                </button>
+                <button class="btn btn-sm btn-outline-danger ch-delete" @click="confirmDelete(ch)">
+                  <i class="bi bi-trash"></i> Delete
+                </button>
+              </div>
+            </article>
+          </div>
         </div>
-      </article>
+      </template>
     </section>
 
     <!-- Nothing to show yet -->
@@ -130,6 +150,10 @@
             <div class="mb-3">
               <label class="form-label">Channel Name</label>
               <input v-model="newChannel.name" type="text" class="form-control" placeholder="my-channel">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Description</label>
+              <input v-model="newChannel.description" type="text" class="form-control" maxlength="500" placeholder="Optional - a short note that tells this channel apart">
             </div>
             <div class="mb-3">
               <label class="form-label">Local Data Folder</label>
@@ -163,6 +187,10 @@
               <input v-model="joinChannelId" type="text" class="form-control" placeholder="asd8fua9sdfadf...">
             </div>
             <div class="mb-3">
+              <label class="form-label">Description</label>
+              <input v-model="joinDescription" type="text" class="form-control" maxlength="500" placeholder="Optional - a short note that tells this channel apart">
+            </div>
+            <div class="mb-3">
               <label class="form-label">Local Data Folder</label>
               <div class="input-group">
                 <input v-model="joinLocalFolder" type="text" class="form-control" placeholder="Directory for synchronized data">
@@ -175,6 +203,43 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
             <button type="button" class="btn btn-primary" @click="joinChannel">Join</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Description editor. The dialog is part of the template and the
+         text is bound with v-model - nothing is injected into the DOM. -->
+    <div class="modal fade" id="descModal" tabindex="-1" data-bs-theme="dark">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Channel Description</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <p class="text-muted small mb-2">
+              Channel: <strong>{{ descriptionTarget ? descriptionTarget.name : '' }}</strong>
+            </p>
+            <label class="form-label" for="descInput">Description</label>
+            <textarea
+              id="descInput"
+              v-model="descriptionText"
+              class="form-control"
+              rows="4"
+              maxlength="500"
+              placeholder="A short note that tells this channel apart from the others"
+            ></textarea>
+            <div class="form-text">{{ descriptionText.length }} / {{ MAX_DESCRIPTION_LENGTH }}</div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-danger" :disabled="savingDescription" @click="clearDescription">
+              Clear
+            </button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" :disabled="savingDescription" @click="saveDescription">
+              <span v-if="savingDescription" class="spinner-border spinner-border-sm me-1"></span>Save
+            </button>
           </div>
         </div>
       </div>
@@ -396,9 +461,16 @@ import { IPC_CHANNELS } from '../lib/api';
 const store = useChannelStore();
 const showCreateModal = ref(false);
 const showJoinModal = ref(false);
-const newChannel = ref({ name: '', localDataFolder: '' });
+const newChannel = ref({ name: '', localDataFolder: '', description: '' });
 const joinChannelId = ref('');
 const joinLocalFolder = ref('');
+const joinDescription = ref('');
+// The longest description a channel may carry.
+const MAX_DESCRIPTION_LENGTH = 500;
+// The channel whose description is edited and the text of the editor.
+const descriptionTarget = ref<ChannelInfo | null>(null);
+const descriptionText = ref('');
+const savingDescription = ref(false);
 const channelInfoData = ref<ChannelInfo | null>(null);
 const infoLoading = ref(false);
 // True while the restore from the channel drive is running.
@@ -431,6 +503,9 @@ let listenStatusCleanup: (() => void) | null = null;
 // would pile up listeners on the same element.
 let infoModal: Modal | null = null;
 let infoRefreshTimer: number | null = null;
+// The editor of the description is a dialog of the template - it is opened
+// and closed through the bootstrap instance.
+let descModal: Modal | null = null;
 
 onMounted(() => {
   store.fetchChannels();
@@ -608,6 +683,24 @@ function statusPillClass(status: string) {
 
 // The numbers of the overview cards - counted from the channel list.
 const runningCount = computed(() => store.channels.filter((ch) => ch.status === 'running').length);
+
+// The channels of the home page, grouped by their role. A writer channel
+// publishes content, a reader channel only receives it - the two are shown
+// in separate groups so that several channels stay apart.
+const channelGroups = computed(() => [
+  {
+    key: 'writer',
+    title: 'Writer channels',
+    icon: 'bi-cloud-arrow-up',
+    channels: store.channels.filter((ch) => ch.role === 'writer'),
+  },
+  {
+    key: 'reader',
+    title: 'Reader channels',
+    icon: 'bi-cloud-arrow-down',
+    channels: store.channels.filter((ch) => ch.role !== 'writer'),
+  },
+]);
 const writerCount = computed(() => store.channels.filter((ch) => ch.role === 'writer').length);
 const readerCount = computed(() => store.channels.filter((ch) => ch.role === 'reader').length);
 
@@ -643,12 +736,16 @@ async function createChannel() {
     return;
   }
   try {
-    await store.createChannel(newChannel.value.name, newChannel.value.localDataFolder || undefined);
+    await store.createChannel(
+      newChannel.value.name,
+      newChannel.value.localDataFolder || undefined,
+      newChannel.value.description.trim() || undefined
+    );
     showToast('Channel created successfully!');
     // Only close this dialog - a global "click every dismiss button" would also
     // close the channel info dialog that happens to be open.
     document.querySelector('#createModal [data-bs-dismiss="modal"]')?.click();
-    newChannel.value = { name: '', localDataFolder: '' };
+    newChannel.value = { name: '', localDataFolder: '', description: '' };
   } catch (err) {
     showToast('Failed to create channel: ' + errorText(err), true);
   }
@@ -660,13 +757,63 @@ async function joinChannel() {
     return;
   }
   try {
-    await store.joinChannel(joinChannelId.value, joinLocalFolder.value);
+    await store.joinChannel(
+      joinChannelId.value,
+      joinLocalFolder.value,
+      joinDescription.value.trim() || undefined
+    );
     showToast('Channel joined successfully!');
     document.querySelector('#joinModal [data-bs-dismiss="modal"]')?.click();
     joinChannelId.value = '';
     joinLocalFolder.value = '';
+    joinDescription.value = '';
   } catch (err) {
     showToast('Failed to join channel: ' + errorText(err), true);
+  }
+}
+
+// Opens the editor for the description of a channel. Both roles use it - a
+// writer publishes content and a reader only receives it, but both need a
+// note that tells several channels apart.
+function openDescriptionEditor(ch: ChannelInfo) {
+  descriptionTarget.value = ch;
+  descriptionText.value = ch.description || '';
+  const modalEl = document.getElementById('descModal');
+  if (!modalEl) return;
+  if (!descModal) descModal = new Modal(modalEl);
+  descModal.show();
+}
+
+// Writes the description of the edited channel. An empty text clears it.
+async function saveDescription() {
+  const target = descriptionTarget.value;
+  if (!target) return;
+  savingDescription.value = true;
+  try {
+    await store.setChannelDescription(target.id, descriptionText.value.trim());
+    showToast('Description saved');
+    descModal?.hide();
+  } catch (err) {
+    showToast('Failed to save the description: ' + errorText(err), true);
+  } finally {
+    savingDescription.value = false;
+  }
+}
+
+// Removes the description of the edited channel.
+async function clearDescription() {
+  const target = descriptionTarget.value;
+  if (!target) return;
+  savingDescription.value = true;
+  try {
+    await store.setChannelDescription(target.id, '');
+    descriptionText.value = '';
+    showToast('Description cleared');
+    descModal?.hide();
+  } catch (err) {
+    showToast('Failed to clear the description: ' + errorText(err), true);
+  } finally {
+    savingDescription.value = false;
   }
 }
 
@@ -1003,6 +1150,15 @@ async function confirmDeleteFile(node: FileTreeNode) {
 </script>
 
 <style scoped>
+
+/* The page sits in a fixed frame: the window does not scroll, the content
+   area does. The vertical rhythm below is tuned so that a page with one
+   writer and one reader still fits into the default window without a
+   scrollbar - only the paddings and the gaps are tightened, not the fonts. */
+.home-page {
+  padding-top: 0.8rem;
+  padding-bottom: 0.8rem;
+}
 /* Bootstrap has no .min-w-0 utility - the flex children of the header and
    of the panels need it to be able to shrink inside their row. */
 .min-w-0 {
@@ -1021,7 +1177,7 @@ async function confirmDeleteFile(node: FileTreeNode) {
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  margin-bottom: 1.25rem;
+  margin-bottom: 0.85rem;
 }
 
 .home-title {
@@ -1052,14 +1208,14 @@ async function confirmDeleteFile(node: FileTreeNode) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 0.85rem;
-  margin-bottom: 1.35rem;
+  margin-bottom: 0.85rem;
 }
 
 .home-stat {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  padding: 0.7rem 0.95rem;
+  padding: 0.55rem 0.85rem;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--bs-border-color-translucent);
@@ -1081,6 +1237,41 @@ async function confirmDeleteFile(node: FileTreeNode) {
   line-height: 1.15;
 }
 
+.home-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.home-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.home-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.home-group-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.home-group-count {
+  font-size: 0.72rem;
+  color: var(--bs-secondary-color);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+}
+
 .home-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
@@ -1091,8 +1282,8 @@ async function confirmDeleteFile(node: FileTreeNode) {
 .ch-card {
   display: flex;
   flex-direction: column;
-  gap: 0.8rem;
-  padding: 1rem;
+  gap: 0.62rem;
+  padding: 0.85rem;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid var(--bs-border-color-translucent);
@@ -1227,7 +1418,7 @@ async function confirmDeleteFile(node: FileTreeNode) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.5rem;
-  padding: 0.55rem 0.7rem;
+  padding: 0.45rem 0.65rem;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--bs-border-color-translucent);
@@ -1260,6 +1451,24 @@ async function confirmDeleteFile(node: FileTreeNode) {
   min-width: 0;
   font-size: 0.78rem;
   color: var(--bs-secondary-color);
+}
+
+/* The description of the channel and the button that edits it. */
+.ch-desc {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--bs-secondary-color);
+}
+
+.ch-desc-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  border-radius: 8px;
+  padding: 0.05rem 0.35rem;
+  line-height: 1;
 }
 
 .ch-actions {

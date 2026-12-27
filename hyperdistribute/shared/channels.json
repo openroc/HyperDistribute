@@ -14,8 +14,10 @@
     "CHANNEL_GET_LOCAL_PATH": "channel:getLocalPath",
     "CHANNEL_OPEN_FOLDER": "channel:openFolder",
     "CHANNEL_RESTORE": "channel:restore",
+    "CHANNEL_SET_DESCRIPTION": "channel:setDescription",
     "PEER_CONNECTED": "peer:connected",
     "APP_QUIT": "app:quit",
+    "APP_VERSION": "app:version",
     "DIALOG_SELECT_FOLDER": "dialog:selectFolder",
     "FILE_DELETE": "file:delete"
   },

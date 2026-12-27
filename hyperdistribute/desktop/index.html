@@ -18,6 +18,42 @@
        that stay below the 4.5:1 contrast ratio on the #212529 background, so
        the text is hard to read. The overrides below are global on purpose:
        they also apply to the channel info modal and the file tree. */
+    /* The window is a fixed frame: the document itself never scrolls, the
+       content area of the page does (see App.vue). Without this the page
+       could grow past the viewport and scroll the navbar away. */
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      overflow: hidden;
+    }
+
+    /* Thin, borderless scrollbars for the scrollable areas inside the
+       dialogs. The content area of the page carries its own indicator and
+       hides the native scrollbar completely.
+       The scrollbar-width property is deliberately not used: a value other
+       than auto switches off the ::-webkit-scrollbar rules below, and the
+       thin scrollbar of Chrome is 11px wide. */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.38);
+    }
+
     body .navbar .nav-link {
       color: rgba(255, 255, 255, 0.85);
     }
