@@ -11,7 +11,7 @@ const LocalDrive = require('localdrive');
 const MirrorDrive = require('mirror-drive');
 const chokidar = require('chokidar');
 
-const { CHANNEL_ROLE, CHANNEL_STATUS } = require('../../../shared/index.js');
+const { CHANNEL_ROLE, CHANNEL_STATUS, IPC_CHANNELS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
 
 // How many entries of a listing (local folder or drive) are returned by
@@ -837,7 +837,7 @@ class ChannelService extends EventEmitter {
       drive.replicate(conn);
       const peerId = conn.remotePublicKey.toString('hex');
       this.log(`  peer connected: ${peerId}`);
-      this.emit('peer:connected', { channelId: id, peerId });
+      this.emit(IPC_CHANNELS.PEER_CONNECTED, { channelId: id, peerId });
     });
     swarm.on('error', (err) => this.log(`Swarm error: ${err}`));
 
@@ -917,7 +917,7 @@ class ChannelService extends EventEmitter {
       drive.replicate(conn);
       const peerId = conn.remotePublicKey.toString('hex');
       this.log(`  peer connected: ${peerId}`);
-      this.emit('peer:connected', { channelId: id, peerId });
+      this.emit(IPC_CHANNELS.PEER_CONNECTED, { channelId: id, peerId });
     });
     swarm.on('error', (err) => this.log(`Swarm error: ${err}`));
 

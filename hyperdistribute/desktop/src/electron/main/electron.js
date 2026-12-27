@@ -182,7 +182,7 @@ async function setupIpcHandlers() {
       }
     });
 
-    channelService.on('peer:connected', (data) => {
+    channelService.on(IPC_CHANNELS.PEER_CONNECTED, (data) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.PEER_CONNECTED, data);
       }

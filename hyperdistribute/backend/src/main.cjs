@@ -157,9 +157,9 @@ async function main() {
 
   // The data path is applied before every other command, so
   // "--set-data-path <path> --create-channel <name>" works as expected.
+  // setDataPath() reports the path it has set.
   if (args.setDataPath) {
     channelService.setDataPath(args.setDataPath);
-    log(`Data path set to: ${args.setDataPath}`);
   }
 
   if (args.screen) {
