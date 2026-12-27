@@ -330,6 +330,13 @@
                         <span class="badge bg-secondary">{{ localCountLabel }}</span>
                       </div>
                       <div class="d-flex gap-2 align-items-center flex-shrink-0">
+                        <button v-if="isReaderChannel"
+                                class="btn btn-outline-info btn-sm"
+                                :disabled="!canRestoreFromDrive || restoring"
+                                :title="restoreFromDriveHint"
+                                @click="confirmRestoreFromDrive">
+                          <i class="bi bi-cloud-arrow-down"></i> Restore from drive
+                        </button>
                         <input v-model="fileFilter" class="form-control form-control-sm info-filter"
                                placeholder="Filter local files" aria-label="Filter local files">
                         <div class="btn-group btn-group-sm">
@@ -393,6 +400,8 @@ const joinChannelId = ref('');
 const joinLocalFolder = ref('');
 const channelInfoData = ref<ChannelInfo | null>(null);
 const infoLoading = ref(false);
+// True while the restore from the channel drive is running.
+const restoring = ref(false);
 const infoError = ref('');
 const fileFilter = ref('');
 const driveFilter = ref('');
@@ -677,6 +686,24 @@ const localCountLabel = computed(() => {
   return `${info.localFileCount ?? counts.fileCount} files, ${info.localDirCount ?? counts.dirCount} folders`;
 });
 
+// Only a reader can restore: the writer uploads its local folder into the
+// channel, so there is nothing to restore from the drive.
+const isReaderChannel = computed(() => channelInfoData.value?.role === 'reader');
+
+// The drive is only available while the channel is running.
+const canRestoreFromDrive = computed(() => {
+  const info = channelInfoData.value;
+  if (!info || !info.running) return false;
+  return info.driveFileCount !== null && info.driveFileCount !== undefined;
+});
+
+const restoreFromDriveHint = computed(() => {
+  if (!canRestoreFromDrive.value) {
+    return 'The channel drive is only available while the channel is running.';
+  }
+  return 'Downloads the shared content of the channel into the local folder of this device.';
+});
+
 const driveCountLabel = computed(() => {
   const info = channelInfoData.value;
   if (!info) return '—';
@@ -861,6 +888,33 @@ async function openFolder(target: 'local' | 'storage') {
   } catch (err) {
     showToast('Could not open the folder: ' + ((err as Error)?.message || err), true);
   }
+}
+
+// Restores the local copy of the channel content from the channel drive.
+async function confirmRestoreFromDrive() {
+  if (!channelInfoData.value) return;
+  const id = channelInfoData.value.id;
+  confirmAction(
+    'Restore from drive',
+    'Downloads the shared content of the channel into the local folder of this device.\n\nFiles that were deleted locally come back. Local changes to a shared file are overwritten by the content of the channel.',
+    async () => {
+      restoring.value = true;
+      try {
+        const result = await store.restoreFromDrive(id);
+        await refreshChannelInfo();
+        const count = result?.restored ?? 0;
+        showToast(
+          count > 0
+            ? count + ' file' + (count === 1 ? '' : 's') + ' restored from the channel drive'
+            : 'Everything from the channel drive is already in the local folder'
+        );
+      } catch (err) {
+        showToast('Restore failed: ' + ((err as Error)?.message || err), true);
+      } finally {
+        restoring.value = false;
+      }
+    }
+  );
 }
 
 async function confirmDeleteFile(node: FileTreeNode) {

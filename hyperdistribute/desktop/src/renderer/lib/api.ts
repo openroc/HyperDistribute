@@ -15,6 +15,7 @@ const IPC_CHANNELS = {
   CHANNEL_ADD_FILE: 'channel:addFile',
   CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
   CHANNEL_OPEN_FOLDER: 'channel:openFolder',
+  CHANNEL_RESTORE: 'channel:restore',
   PEER_LIST: 'peer:list',
   PEER_CONNECTED: 'peer:connected',
   PEER_DISCONNECTED: 'peer:disconnected',
@@ -67,6 +68,9 @@ export const api = {
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_INFO, { id, limit }),
     openFolder: (id: string, target: 'local' | 'storage') =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_OPEN_FOLDER, { id, target }),
+    // Restores the local copy of the channel content from the channel drive.
+    restore: (id: string) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_RESTORE, { id }),
     onStatus: (callback: (data: unknown[]) => void) =>
       window.electron.ipcRenderer.on(IPC_CHANNELS.CHANNEL_STATUS, callback),
   },

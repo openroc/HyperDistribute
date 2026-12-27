@@ -65,6 +65,15 @@ export interface ChannelInfo {
   driveScanFailed?: boolean;
 }
 
+export interface RestoreResult {
+  // The number of files that came back into the local folder.
+  restored: number;
+  // The number of files that were missing before the restore.
+  missing: number;
+  // The paths of the restored files (relative to the local folder).
+  files: string[];
+}
+
 export const useChannelStore = defineStore('channel', () => {
   const channels = ref<ChannelInfo[]>([]);
   const currentChannelId = ref<string | null>(null);
@@ -145,6 +154,15 @@ export const useChannelStore = defineStore('channel', () => {
     return await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_OPEN_FOLDER, { id, target });
   }
 
+  // Restores the local copy of the channel content from the channel drive.
+  // Only a reader can do this - the backend rejects every other role.
+  async function restoreFromDrive(id: string): Promise<RestoreResult> {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_RESTORE, { id });
+    return (result ?? { restored: 0, missing: 0, files: [] }) as RestoreResult;
+  }
+
   function listenStatus() {
     const electron = getElectron();
     if (!electron) return () => {};
@@ -172,6 +190,7 @@ export const useChannelStore = defineStore('channel', () => {
     deleteFile,
     getChannelInfo,
     openChannelFolder,
+    restoreFromDrive,
     listenStatus,
   };
 });

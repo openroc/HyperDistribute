@@ -21,6 +21,7 @@ try {
     CHANNEL_ADD_FILE: 'channel:addFile',
     CHANNEL_GET_LOCAL_PATH: 'channel:getLocalPath',
     CHANNEL_OPEN_FOLDER: 'channel:openFolder',
+    CHANNEL_RESTORE: 'channel:restore',
     PEER_LIST: 'peer:list',
     PEER_CONNECTED: 'peer:connected',
     PEER_DISCONNECTED: 'peer:disconnected',

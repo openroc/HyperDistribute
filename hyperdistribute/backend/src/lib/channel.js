@@ -838,6 +838,27 @@ class ChannelService extends EventEmitter {
     return inst.writerChain;
   }
 
+  // Mirrors the drive of the channel into the local folder of this device.
+  //
+  // The errors are propagated to the caller: the automatic sync catches them
+  // (the drive watcher must not crash the channel), the manual restore of the
+  // reader reports them to the user.
+  async _mirrorReader(id) {
+    const inst = this.instances.get(id);
+    if (!inst || !inst.drive || !inst.local) return;
+
+    // A fresh MirrorDrive is required for every sync: the iterator of an
+    // existing instance is exhausted after the first pass, so a reused
+    // instance would sync nothing at all.
+    const mirror = new MirrorDrive(inst.drive, inst.local, { prune: false });
+    for await (const diff of mirror) {
+      this.log(`  reader sync: ${JSON.stringify(diff)}`);
+    }
+    await mirror.done();
+    await this._propagateRemoteDeletions(id);
+    this.sizeCache.delete(id);
+  }
+
   async _syncReader(id) {
     const inst = this.instances.get(id);
     if (!inst || inst.status !== CHANNEL_STATUS.RUNNING) return;
@@ -845,16 +866,9 @@ class ChannelService extends EventEmitter {
 
     const run = async () => {
       try {
-        // A fresh MirrorDrive is required for every sync: the iterator of an
-        // existing instance is exhausted after the first pass, so a reused
-        // instance would sync nothing at all.
-        const mirror = new MirrorDrive(inst.drive, inst.local, { prune: false });
-        for await (const diff of mirror) {
-          this.log(`  reader sync: ${JSON.stringify(diff)}`);
-        }
-        await this._propagateRemoteDeletions(id);
-        this.log(`  reader sync done, version: ${inst.drive.version}`);
-        this.sizeCache.delete(id);
+        await this._mirrorReader(id);
+        const current = this.instances.get(id);
+        this.log(`  reader sync done, version: ${current.drive.version}`);
       } catch (err) {
         this.log(`_syncReader error:`, err.message);
       }
@@ -864,6 +878,70 @@ class ChannelService extends EventEmitter {
     // sync is still running).
     inst.readerChain = (inst.readerChain || Promise.resolve()).then(run, run);
     return inst.readerChain;
+  }
+
+  // Restores the local copy of the channel content from the drive.
+  //
+  // Deleting a shared file of a reader only removes the local copy - the file
+  // is still in the drive of the channel and comes back with the next sync.
+  // This method triggers that sync right away and reports how many files came
+  // back, so the user does not have to wait for the next change of the drive.
+  //
+  // Only a reader can restore: for a writer the local folder is the source
+  // of the channel, and a restore would push local files into the channel.
+  async restoreFromDrive(id) {
+    const inst = this.instances.get(id);
+    if (!inst) throw new Error('Channel not found');
+    if (inst.role !== CHANNEL_ROLE.READER) {
+      throw new Error('Only a reader can restore files from the channel drive.');
+    }
+    if (inst.status !== CHANNEL_STATUS.RUNNING || !inst.drive || !inst.local) {
+      throw new Error('The channel drive is only available while the channel is running.');
+    }
+    if (!inst.localDataFolder) throw new Error('The local folder of the channel is unknown.');
+
+    const run = async () => {
+      const missing = await this._missingDriveFiles(id);
+      await this._mirrorReader(id);
+      const restored = missing.filter((rel) => {
+        const target = join(inst.localDataFolder, rel);
+        return fs.existsSync(target);
+      });
+      this.log(`  restore from drive: ${restored.length} of ${missing.length} files restored`);
+      return { restored: restored.length, missing: missing.length, files: restored };
+    };
+
+    // The same serialization as the automatic sync: two mirrors would write to
+    // the same folder at the same time.
+    inst.readerChain = (inst.readerChain || Promise.resolve()).then(run, run);
+    try {
+      return await inst.readerChain;
+    } catch (err) {
+      throw new Error(`Restore from drive failed: ${err.message}`);
+    }
+  }
+
+  // The files of the drive that are missing in the local folder of this device.
+  async _missingDriveFiles(id) {
+    const inst = this.instances.get(id);
+    if (!inst || !inst.drive || !inst.localDataFolder) return [];
+    const missing = [];
+    try {
+      for await (const entry of inst.drive.list('/')) {
+        if (!entry || !entry.key) continue;
+        // An entry without a blob is a directory - only the files are restored.
+        const blob = entry.value ? entry.value.blob : null;
+        if (!blob) continue;
+        const rel = String(entry.key).replace(/^\/+/, '').replace(/\/+$/, '');
+        if (!rel) continue;
+        const target = join(inst.localDataFolder, rel);
+        if (!isPathInside(inst.localDataFolder, target)) continue;
+        if (!fs.existsSync(target)) missing.push(rel);
+      }
+    } catch (err) {
+      this.log(`_missingDriveFiles error: ${err.message}`);
+    }
+    return missing;
   }
 
   // Removes local files of the reader that were deleted in the drive.

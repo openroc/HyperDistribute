@@ -310,6 +310,15 @@ async function setupIpcHandlers() {
       return channelService.addFile(id, fileName, content);
     });
 
+    // Restores the local copy of the channel content from the channel drive.
+    // Only a reader has a drive to restore from - the backend rejects every
+    // other role.
+    handle('channel:restore', async (event, { id }) => {
+      const validationError = validateChannelPayload({ id }, ['id']);
+      if (validationError) throw new Error(validationError);
+      return channelService.restoreFromDrive(id);
+    });
+
     handle('channel:getLocalPath', async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
