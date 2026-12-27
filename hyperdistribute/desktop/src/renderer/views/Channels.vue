@@ -906,7 +906,7 @@ async function confirmRestoreFromDrive() {
         showToast(
           count > 0
             ? count + ' file' + (count === 1 ? '' : 's') + ' restored from the channel drive'
-            : 'Everything from the channel drive is already in the local folder'
+            : 'The local folder is in sync with the channel drive'
         );
       } catch (err) {
         showToast('Restore failed: ' + ((err as Error)?.message || err), true);

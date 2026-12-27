@@ -940,6 +940,7 @@ class ChannelService extends EventEmitter {
       }
     } catch (err) {
       this.log(`_missingDriveFiles error: ${err.message}`);
+      throw new Error(`The channel drive could not be read: ${err.message}`);
     }
     return missing;
   }
