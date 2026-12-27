@@ -12,60 +12,111 @@
       </div>
     </div>
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
-      <h2>Channels</h2>
-      <div>
-        <button class="btn btn-primary me-2" data-bs-toggle="modal" data-bs-target="#createModal">
+    <!-- Page header -->
+    <header class="home-head">
+      <div class="home-head-text">
+        <h2 class="home-title">Channels</h2>
+        <p class="home-sub">Peer-to-peer channels that are synchronized on this device</p>
+      </div>
+      <div class="home-actions">
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
           <i class="bi bi-plus-circle"></i> Create Channel
         </button>
-        <button class="btn btn-info" data-bs-toggle="modal" data-bs-target="#joinModal">
+        <button class="btn btn-outline-light" data-bs-toggle="modal" data-bs-target="#joinModal">
           <i class="bi bi-box-arrow-in-right"></i> Join Channel
         </button>
       </div>
-    </div>
+    </header>
 
-    <!-- Channel Table -->
-    <table class="table table-dark table-striped">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Role</th>
-          <th>Status</th>
-          <th>Size</th>
-          <th>Version</th>
-          <th>Peers</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="ch in store.channels" :key="ch.id">
-          <td>{{ ch.name }}</td>
-          <td>
-            <span :class="['badge', ch.role === 'writer' ? 'bg-success' : 'bg-info']">
-              {{ ch.role }}
-            </span>
-          </td>
-          <td>
-            <span :class="['badge', statusClass(ch.status)]">{{ ch.status }}</span>
-          </td>
-          <td>{{ formatSize(ch.size) }}</td>
-          <td>{{ ch.version }}</td>
-          <td>{{ ch.peers }}</td>
-          <td>
-            <div class="btn-group btn-group-sm">
-              <button v-if="ch.status === 'stopped'" class="btn btn-success" @click="startChannel(ch)">Start</button>
-              <button v-else class="btn btn-warning" @click="stopChannel(ch)">Stop</button>
-              <button v-if="ch.role === 'reader'" class="btn btn-danger" @click="confirmLeave(ch)">Leave</button>
-              <button class="btn btn-outline-info btn-sm" @click="showChannelInfo(ch)">Info</button>
-              <button class="btn btn-outline-danger btn-sm" @click="confirmDelete(ch)">Delete</button>
+    <!-- Overview: every number is counted from the channel list in the
+         renderer, the backend contract stays untouched. -->
+    <section class="home-stats">
+      <div class="home-stat">
+        <span class="home-stat-label"><i class="bi bi-collection"></i> Channels</span>
+        <strong class="home-stat-value">{{ store.channels.length }}</strong>
+      </div>
+      <div class="home-stat">
+        <span class="home-stat-label"><i class="bi bi-broadcast"></i> Running</span>
+        <strong class="home-stat-value">{{ runningCount }}</strong>
+      </div>
+      <div class="home-stat">
+        <span class="home-stat-label"><i class="bi bi-cloud-arrow-up"></i> Writers</span>
+        <strong class="home-stat-value">{{ writerCount }}</strong>
+      </div>
+      <div class="home-stat">
+        <span class="home-stat-label"><i class="bi bi-cloud-arrow-down"></i> Readers</span>
+        <strong class="home-stat-value">{{ readerCount }}</strong>
+      </div>
+    </section>
+
+    <!-- One card per channel -->
+    <section v-if="store.channels.length" class="home-grid">
+      <article v-for="ch in store.channels" :key="ch.id" class="ch-card">
+        <div class="ch-card-head">
+          <div class="ch-logo"><i class="bi bi-hdd-network"></i></div>
+          <div class="ch-head-text min-w-0">
+            <div class="d-flex align-items-center gap-2 min-w-0">
+              <h3 class="ch-name text-truncate" :title="ch.name">{{ ch.name }}</h3>
+              <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ ch.role }}</span>
             </div>
-          </td>
-        </tr>
-        <tr v-if="store.channels.length === 0">
-          <td colspan="7" class="text-center text-muted">No channels yet. Create or join one.</td>
-        </tr>
-      </tbody>
-    </table>
+            <div class="ch-id-row">
+              <code class="ch-id" :title="ch.id">{{ ch.id }}</code>
+              <button class="btn btn-sm ch-copy" title="Copy ID" @click="copyToClipboard(ch.id, 'Channel ID')">
+                <i class="bi bi-clipboard"></i>
+              </button>
+            </div>
+          </div>
+          <span class="ch-status" :class="statusPillClass(ch.status)">
+            <span class="ch-status-dot"></span>{{ ch.status }}
+          </span>
+        </div>
+
+        <div class="ch-metrics">
+          <div class="ch-metric"><span>Size</span><strong>{{ formatSize(ch.size) }}</strong></div>
+          <div class="ch-metric"><span>Version</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
+          <div class="ch-metric"><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
+          <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
+        </div>
+
+        <div class="ch-folder" :title="ch.localDataFolder || ''">
+          <i class="bi bi-folder2-open"></i>
+          <span class="text-truncate">{{ ch.localDataFolder || '—' }}</span>
+        </div>
+
+        <div class="ch-actions">
+          <button v-if="ch.status === 'stopped'" class="btn btn-sm btn-success" @click="startChannel(ch)">
+            <i class="bi bi-play-fill"></i> Start
+          </button>
+          <button v-else class="btn btn-sm btn-warning" @click="stopChannel(ch)">
+            <i class="bi bi-stop-fill"></i> Stop
+          </button>
+          <button class="btn btn-sm btn-outline-info" @click="showChannelInfo(ch)">
+            <i class="bi bi-info-circle"></i> Info
+          </button>
+          <button v-if="ch.role === 'reader'" class="btn btn-sm btn-outline-danger" @click="confirmLeave(ch)">
+            <i class="bi bi-box-arrow-left"></i> Leave
+          </button>
+          <button class="btn btn-sm btn-outline-danger ch-delete" @click="confirmDelete(ch)">
+            <i class="bi bi-trash"></i> Delete
+          </button>
+        </div>
+      </article>
+    </section>
+
+    <!-- Nothing to show yet -->
+    <section v-else class="home-empty">
+      <div class="home-empty-icon"><i class="bi bi-hdd-network"></i></div>
+      <h3>No channels yet</h3>
+      <p class="text-muted">Create a channel to share a local folder, or join an existing one with its channel ID.</p>
+      <div class="home-empty-actions">
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
+          <i class="bi bi-plus-circle"></i> Create Channel
+        </button>
+        <button class="btn btn-outline-light" data-bs-toggle="modal" data-bs-target="#joinModal">
+          <i class="bi bi-box-arrow-in-right"></i> Join Channel
+        </button>
+      </div>
+    </section>
 
     <!-- Create Modal -->
     <div class="modal fade" id="createModal" tabindex="-1">
@@ -485,6 +536,23 @@ function statusClass(status: string) {
   return map[status] || 'bg-secondary';
 }
 
+// The pill on the channel card uses its own colors - a Bootstrap badge
+// cannot show the little status dot.
+function statusPillClass(status: string) {
+  const map: Record<string, string> = {
+    running: 'ch-status-running',
+    stopped: 'ch-status-stopped',
+    starting: 'ch-status-pending',
+    stopping: 'ch-status-pending',
+  };
+  return map[status] || 'ch-status-stopped';
+}
+
+// The numbers of the overview cards - counted from the channel list.
+const runningCount = computed(() => store.channels.filter((ch) => ch.status === 'running').length);
+const writerCount = computed(() => store.channels.filter((ch) => ch.role === 'writer').length);
+const readerCount = computed(() => store.channels.filter((ch) => ch.role === 'reader').length);
+
 function formatSize(bytes: number) {
   const n = Number(bytes) || 0;
   if (!n) return '0 MB';
@@ -818,6 +886,327 @@ async function confirmDeleteFile(node: FileTreeNode) {
    of the panels need it to be able to shrink inside their row. */
 .min-w-0 {
   min-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   The overview page: a header, a row of counters and one card per channel.
+   The surfaces use the translucent white of the dark theme, so they fit to
+   the navbar and to the dialog of the channel info.
+   --------------------------------------------------------------------------- */
+
+.home-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.home-title {
+  font-size: 1.55rem;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.home-sub {
+  color: var(--bs-secondary-color);
+  font-size: 0.85rem;
+  margin: 0.15rem 0 0;
+}
+
+.home-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.home-actions .btn {
+  border-radius: 10px;
+  padding-inline: 0.9rem;
+}
+
+.home-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.35rem;
+}
+
+.home-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.7rem 0.95rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bs-border-color-translucent);
+}
+
+.home-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--bs-secondary-color);
+}
+
+.home-stat-value {
+  font-size: 1.45rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.ch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--bs-border-color-translucent);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.ch-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.ch-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.ch-logo {
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
+  color: #fff;
+  font-size: 1.1rem;
+}
+
+.ch-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.ch-name {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.ch-role {
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ch-id-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.ch-id {
+  font-size: 0.72rem;
+  color: var(--bs-secondary-color);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  padding: 0.1rem 0.4rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ch-copy {
+  flex-shrink: 0;
+  padding: 0 0.25rem;
+  line-height: 1;
+  color: var(--bs-secondary-color);
+  border: none;
+  background: transparent;
+}
+
+.ch-copy:hover,
+.ch-copy:focus {
+  color: #fff;
+}
+
+.ch-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.7rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.ch-status-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ch-status-running {
+  background: rgba(25, 135, 84, 0.18);
+  border-color: rgba(25, 135, 84, 0.4);
+  color: #6ee7a8;
+}
+
+.ch-status-running .ch-status-dot {
+  animation: ch-pulse 1.8s ease-in-out infinite;
+}
+
+.ch-status-stopped {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--bs-border-color-translucent);
+  color: var(--bs-secondary-color);
+}
+
+.ch-status-pending {
+  background: rgba(255, 193, 7, 0.16);
+  border-color: rgba(255, 193, 7, 0.4);
+  color: #ffd66b;
+}
+
+@keyframes ch-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.ch-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--bs-border-color-translucent);
+}
+
+.ch-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ch-metric span {
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bs-secondary-color);
+}
+
+.ch-metric strong {
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-folder {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--bs-secondary-color);
+}
+
+.ch-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 0.15rem;
+}
+
+.ch-actions .btn {
+  border-radius: 8px;
+}
+
+/* The delete button sits on the right side of the action row. */
+.ch-delete {
+  margin-left: auto;
+}
+
+.home-empty {
+  text-align: center;
+  padding: 3rem 1rem;
+  border-radius: 16px;
+  border: 1px dashed var(--bs-border-color-translucent);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.home-empty-icon {
+  width: 4rem;
+  height: 4rem;
+  margin: 0 auto 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 1.6rem;
+  color: #fff;
+  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
+}
+
+.home-empty h3 {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.home-empty p {
+  max-width: 28rem;
+  margin: 0.4rem auto 1.25rem;
+  font-size: 0.9rem;
+}
+
+.home-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .home-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .ch-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* The dialog uses the dark theme of the main window - the modal element
