@@ -43,8 +43,13 @@ export function isTrustedSender(event, options) {
   const { mainWindow } = options || {};
   if (!mainWindow) return false;
   if (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed()) return false;
-  if (!event || event.sender !== mainWindow.webContents) return false;
+  const contents = mainWindow.webContents;
+  if (!event || event.sender !== contents) return false;
   const frame = event.senderFrame;
   if (!frame) return false;
+  // Only the main frame of the window may talk to the main process. A frame
+  // that was added to the page must not get access to the bridge, not even
+  // when it shows a page of the application itself.
+  if (contents.mainFrame && frame !== contents.mainFrame) return false;
   return isAppUrl(frame.url, options);
 }

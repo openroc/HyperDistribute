@@ -1801,11 +1801,16 @@ class ChannelService extends EventEmitter {
     }
 
     try {
+      // The entry is looked at once more right before it is removed: a link
+      // that was created in between the check and the deletion must not be
+      // followed.
       const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        return { ok: false, error: 'The path is a link and cannot be deleted here.' };
+      }
       if (stat.isDirectory()) {
         fs.rmSync(target, { recursive: true, force: true });
       } else {
-        // A link is removed itself - rmSync does not follow it.
         fs.rmSync(target, { force: true });
       }
     } catch (err) {

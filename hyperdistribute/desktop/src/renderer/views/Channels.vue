@@ -422,7 +422,10 @@ const infoLimit = ref(100);
 const openModals: HTMLElement[] = [];
 // True while a confirmation dialog is open. The actions that would start a
 // second one (like the restore from the drive) are disabled in that time.
-const confirmDialogOpen = ref(false);
+// A counter, not a flag: two dialogs can be open at the same time and the
+// actions stay disabled until the last one is closed.
+const openConfirmDialogs = ref(0);
+const confirmDialogOpen = computed(() => openConfirmDialogs.value > 0);
 let listenStatusCleanup: (() => void) | null = null;
 // A single bootstrap instance is enough - creating a new one for every open
 // would pile up listeners on the same element.
@@ -572,12 +575,12 @@ function confirmAction(
     altBtn.addEventListener('click', () => runOnce(onConfirmAlt));
   }
   modalEl.addEventListener('hidden.bs.modal', () => {
-    confirmDialogOpen.value = false;
+    openConfirmDialogs.value = Math.max(0, openConfirmDialogs.value - 1);
     if (modalEl.parentNode) document.body.removeChild(modalEl);
     const idx = openModals.indexOf(modalEl);
     if (idx > -1) openModals.splice(idx, 1);
   });
-  confirmDialogOpen.value = true;
+  openConfirmDialogs.value += 1;
   modal.show();
 }
 
