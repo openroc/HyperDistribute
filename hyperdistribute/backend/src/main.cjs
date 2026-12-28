@@ -11,6 +11,7 @@ const program = new Command();
 program
   .description('HyperDistribute P2P Channel System')
   .option('--screen', 'run as TUI mode')
+  .option('--daemon', 'run as a daemon without a screen: the channels of the saved state keep running')
   .option('--create-channel <name>', 'create a new channel')
   .option('--start-channel <channelId>', 'start a channel')
   .option('--join-channel <channelId>', 'join a channel as reader')
@@ -734,19 +735,174 @@ async function runUntilInterrupted(channelService) {
   });
 }
 
+// The writer of the daemon.
+//
+// Every line gets a time stamp, so that the log of a daemon that runs in the
+// background can be read later. The output goes to the standard output -
+// there is no screen, so nothing is drawn.
+function createDaemonWriter() {
+  const out = console.log;
+  const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+  return (text) => out(`[${stamp()}] ${text}`);
+}
+
+// The time the daemon waits for the service to close.
+const CLOSE_TIMEOUT = 15000;
+
+// Stops the daemon.
+//
+// The handlers are registered before the service is started: a stop that
+// arrives while the channels are started must not be lost - a service
+// manager that stops the daemon right after the start would otherwise have
+// to kill it.
+function createDaemonStopper(channelService, write) {
+  let resolveDone;
+  const done = new Promise((resolve) => { resolveDone = resolve; });
+  let stopped = false;
+  const shutdown = async (signal) => {
+    if (stopped) return;
+    stopped = true;
+    write(`Received ${signal}, shutting down...`);
+    // The service is closed with a timeout: a channel that does not stop
+    // cleanly must not keep the daemon alive forever.
+    let closed = false;
+    try {
+      closed = await Promise.race([
+        channelService.close().then(() => true, (err) => {
+          write(`The shutdown failed: ${err && err.message ? err.message : err}`);
+          return true;
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(false), CLOSE_TIMEOUT)),
+      ]);
+    } catch (err) {
+      write(`The shutdown failed: ${err && err.message ? err.message : err}`);
+      closed = true;
+    }
+    if (!closed) {
+      write(`The service did not close within ${CLOSE_TIMEOUT} ms - the process ends anyway.`);
+    }
+    resolveDone();
+    // The output is flushed before the process ends: a line that is written
+    // into a pipe can be lost when the process leaves right away.
+    await new Promise((resolve) => {
+      if (!process.stdout.writableLength) {
+        resolve();
+        return;
+      }
+      process.stdout.write('', resolve);
+    });
+    process.exit(0);
+  };
+  process.once('SIGINT', () => { shutdown('SIGINT'); });
+  process.once('SIGTERM', () => { shutdown('SIGTERM'); });
+  return {
+    shutdown,
+    done,
+    // Was the daemon asked to stop? A daemon that is stopped while it is
+    // starting must not report a start that nobody wants any more.
+    get requested() { return stopped; },
+  };
+}
+
+// Runs the backend without a screen.
+//
+// The daemon has nobody in front of it: it reads no commands and it draws
+// nothing. The channels that were running when the device was left are
+// started again - the state is in the configuration ("wasRunning") and the
+// service restores it while it initializes. A channel that was stopped is
+// not started.
+//
+// The daemon runs until the process is stopped.
+async function runDaemon(channelService, write, stopper) {
+  const snapshot = channelService.getStatusSnapshot();
+  const running = snapshot.filter((entry) => entry.status === 'running');
+  const stopped = snapshot.filter((entry) => entry.status !== 'running');
+  write('HyperDistribute daemon started.');
+  write(`Channels of this device: ${snapshot.length} (running: ${running.length}).`);
+  for (const entry of running) {
+    write(`Running: ${entry.name || entry.id} [${entry.role}]`);
+  }
+  for (const entry of stopped) {
+    write(`Stopped: ${entry.name || entry.id} [${entry.role}]`);
+  }
+
+  // The status is written when it changes: a daemon that writes only on a
+  // change can be watched in a log file.
+  let last = '';
+  channelService.on('status', (data) => {
+    const line = (Array.isArray(data) ? data : [])
+      .map((entry) => `${entry.name || entry.id}: ${entry.status} (peers: ${entry.peers})`)
+      .join(' | ');
+    if (line === last) return;
+    last = line;
+    write(`Status: ${line || '(no channels)'}`);
+  });
+
+  // Nobody can answer a question in a daemon. A request that waits for an
+  // answer would hang forever - it is written down and ignored.
+  channelService.on('leave:confirm', (data) => {
+    const name = data && data.name ? data.name : (data && data.id ? data.id : 'unknown');
+    write(`A leave request for "${name}" cannot be answered without a screen - it is ignored.`);
+  });
+
+  // The daemon runs until it is stopped.
+  await stopper.done;
+}
+
 async function main() {
   program.parse(process.argv);
 
-  const channelService = new ChannelService();
-  await channelService.initialize();
-
   const args = program.opts();
+
+  // The two modes cannot be combined. The command is refused before the
+  // service is started - a command that cannot be used must not start the
+  // channels of the saved state first.
+  if (args.screen && args.daemon) {
+    console.error('Only one of --screen and --daemon can be used at a time.');
+    process.exit(1);
+  }
+
+  const channelService = new ChannelService();
+
+  // The daemon writes every line with a time stamp. The logger is set
+  // before the service is initialized, so that the messages of the start
+  // (the channels that are started again) are stamped as well.
+  const daemonWrite = args.daemon ? createDaemonWriter() : null;
+  let daemonStopper = null;
+  if (daemonWrite) {
+    channelService.setLogger((...parts) => {
+      daemonWrite(parts.map((value) => (typeof value === 'string' ? value : String(value))).join(' '));
+    });
+    // The stop handlers are registered before the service is started: a stop
+    // that arrives while the channels are started must not be lost.
+    daemonStopper = createDaemonStopper(channelService, daemonWrite);
+  }
 
   // The data path is applied before every other command, so
   // "--set-data-path <path> --create-channel <name>" works as expected.
   // setDataPath() reports the path it has set.
+  //
+  // It is applied before the service is initialized, so that the channels
+  // that are started again use the data path of the command and not the one
+  // that was in the configuration. The channels themselves always come from
+  // the configuration file - the data path does not decide which ones run.
   if (args.setDataPath) {
     channelService.setDataPath(args.setDataPath);
+  }
+
+  await channelService.initialize();
+
+  if (args.daemon) {
+    // The daemon has no screen: it only keeps the channels of the saved
+    // state running until the process is stopped.
+    if (daemonStopper.requested) {
+      // The daemon was stopped while it was starting - there is nothing to
+      // report any more.
+      await daemonStopper.done;
+      return;
+    }
+    await runDaemon(channelService, daemonWrite, daemonStopper);
+    return;
   }
 
   if (args.screen) {
@@ -804,4 +960,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { splitCommand, parseCommandArgs, openFolderInFileManager, runTuiCommand, COMMAND_HELP };
+module.exports = { splitCommand, parseCommandArgs, openFolderInFileManager, runTuiCommand, COMMAND_HELP, runDaemon, runUntilInterrupted, createDaemonWriter, createDaemonStopper, main };

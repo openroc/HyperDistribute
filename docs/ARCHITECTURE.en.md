@@ -622,6 +622,7 @@ node src/main.cjs --join-channel <channelId>      # stays in the foreground
 node src/main.cjs --leave-channel <channelId>
 node src/main.cjs --delete-channel <channelId>
 node src/main.cjs --set-data-path <path>
+node src/main.cjs --daemon                 # no screen: keeps the saved state running
 ```
 
 TUI commands (aligned with the desktop application):
@@ -666,6 +667,32 @@ local copy — the command line has no interactive confirmation, so a destructiv
 step is not executed by default); `--start/--join` stay in the foreground and shut
 down gracefully on SIGINT/SIGTERM — the channel is stopped, `wasRunning` is
 recorded and the storage lock is released.
+
+`--daemon` runs the backend **without a screen**. The channels are restored by
+`ChannelService.initialize()`: it starts the channels that were running when the
+device was left (`wasRunning` in the configuration); a channel that was stopped is
+not started. The daemon itself does **not** start them a second time — it restores,
+stays alive, writes the log and stops:
+
+- **Log**: every line carries a `[YYYY-MM-DD HH:mm:ss]` prefix (the messages of the
+  service go through the same writer, so the start is stamped as well); the status
+  summary is written **only when it changes**; a banner names the channels of the
+  device (how many, which ones run, which ones are stopped).
+- **Stop**: SIGINT/SIGTERM close the service first (`wasRunning` is recorded, the
+  storage lock is released) and the process ends with the **exit code 0**. The
+  handlers are registered **before** `initialize()`, so a daemon that is stopped
+  while it is starting still leaves cleanly (it does not print its banner then).
+- **How it runs**: the daemon stays in the **foreground**, it does not detach
+  itself — run it in the background with the service manager of your system, or
+  redirect its output into a log file (`npm run daemon > daemon.log`). Note the
+  signal semantics of Node on Windows: a `SIGTERM` that is sent by another
+  process ends the process **without** running the handler, so use `Ctrl-C` in
+  the console for a clean stop.
+- **Exclusive**: `--screen` and `--daemon` cannot be combined; both together are
+  refused **before the service is started**, with the exit code 1 (the channels of
+  the saved state are not started first).
+- **Nobody can answer**: in the daemon there is nobody who could answer a
+  `leave:confirm`; the event is written to the log and ignored instead of hanging.
 
 ### 10.2 Desktop
 
@@ -765,6 +792,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | TUI review: the command input never got the focus / `Ctrl-C` was dead while the keys were read / `leave` only emitted an event / `start`, `stop` and `delete` were missing / the layout broke in very small terminals → explicit focus + a program level `Ctrl-C` + `leaveChannelNow` with two confirmations + the missing command branches + minimum panel heights |
 | Extra | — | The mouse wheel did nothing in the TUI log panel (`contrib.log` is a list with `interactive: false`, so the wheel handling that blessed ships returns early through `select()`) → listen to `element wheelup` / `element wheeldown` ourselves and use `scrollTo()` to set `childBase` exactly, three lines per notch, and a new line no longer steals the view of a user who scrolled up |
 | Extra | — | The channels that did not fit into the TUI table were cut off (`contrib.table` holds a list with `interactive: false` as well, so the wheel handling that blessed ships does nothing) → listen to the wheel on the screen, find the panel by the position of the mouse, keep the window of the view in `_tableOffset`, three rows per notch, and show the range of the visible channels in the border title |
+| Extra | — | The CLI grew `--daemon`: a resident mode without a screen that restores the channels of the saved state (`wasRunning`), writes a log with a time stamp (the status summary only when it changes) and stops gracefully on SIGINT/SIGTERM with the exit code 0; it cannot be combined with `--screen` |
 
 ---
 

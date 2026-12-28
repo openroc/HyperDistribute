@@ -173,12 +173,28 @@ node src/main.cjs --leave-channel  <channelId>
 node src/main.cjs --delete-channel <channelId>
 node src/main.cjs --set-data-path  <path>
 node src/main.cjs --screen                # same as npm start
+node src/main.cjs --daemon                # no screen: keeps the saved state running
 ```
 
 `--create/--delete/--leave/--set-data-path` are one-shot commands: they close the
 service and exit. `--start/--join` keep running in the foreground and shut down
 gracefully on `Ctrl-C` — the channel is stopped, `wasRunning` is recorded and the
 storage lock is released.
+
+The same mode is available as `npm run daemon` inside `hyperdistribute/backend`.
+
+`--daemon` runs the backend **without a screen**: it restores the channels that were
+running when the device was left (`wasRunning` in the configuration) and keeps them
+running until the process is stopped. Every log line carries a time stamp, so the
+output can be redirected into a log file. `SIGINT`/`SIGTERM` close the service
+cleanly and end the process with the exit code 0. `--screen` and `--daemon` cannot
+be combined.
+
+The daemon stays in the foreground — it does not detach itself. Run it in the
+background with the service manager of your system, or redirect its output into
+a log file (`npm run daemon > daemon.log`). On Windows a `SIGTERM` that is sent
+by another process ends the process without running the handler (this is how
+Node handles signals on Windows) — stop it with `Ctrl-C` in the console instead.
 
 ---
 

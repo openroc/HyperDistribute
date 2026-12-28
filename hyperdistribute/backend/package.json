@@ -7,6 +7,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "start": "node src/main.cjs --screen",
+    "daemon": "node src/main.cjs --daemon",
     "create-channel": "node src/main.cjs --create-channel",
     "start-channel": "node src/main.cjs --start-channel",
     "join-channel": "node src/main.cjs --join-channel",

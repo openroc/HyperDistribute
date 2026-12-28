@@ -552,6 +552,7 @@ node src/main.cjs --join-channel <channelId>      # 前台常驻，Ctrl+C 优雅
 node src/main.cjs --leave-channel <channelId>
 node src/main.cjs --delete-channel <channelId>
 node src/main.cjs --set-data-path <path>
+node src/main.cjs --daemon                   # 无屏常驻：按保存的启动状态恢复并持续运行
 ```
 
 TUI 内可用命令（与桌面端功能对齐）：
@@ -579,6 +580,14 @@ TUI 内可用命令（与桌面端功能对齐）：
 > 参数解析：`--option value` 与 `--option=value` 都支持；`--desc` / `--folder` 不会把下一个 `--option` 当成自己的值吞掉。
 
 > CLI 语义：`--create/--delete/--leave/--set-data-path` 是**一次性命令**，执行完关闭服务并退出（`--leave-channel` 只离开频道、不删除本地副本 —— 命令行没有交互确认，破坏性步骤默认不执行）；`--start/--join` **前台常驻**，收到 SIGINT/SIGTERM 时会先 `close()`（记录 `wasRunning`、释放 storage 锁）再退出。
+
+> `--daemon`：**无屏常驻模式**。频道的恢复由 `ChannelService.initialize()` 完成 —— 它按配置里的 `wasRunning` 并发启动上次运行时开着的频道（停着的频道不会被启动），守护进程**自己不再重复启动**频道，只负责「恢复 + 常驻 + 日志 + 停机」：
+>
+> - **日志**：每行都带 `[YYYY-MM-DD HH:mm:ss]` 前缀（服务自身的日志也走同一个 writer，所以启动过程同样有时间戳）；状态摘要**只在变化时**写一行，不刷屏；启动时先打印一行横幅（频道总数、运行中的频道、停着的频道）。
+> - **停机**：收到 SIGINT/SIGTERM 时先 `close()`（记录 `wasRunning`、释放 storage 锁），再以**退出码 0** 结束。停止信号在 `initialize()` **之前**就已注册 —— 启动过程中被停掉也能干净退出（此时不会打印启动横幅）。
+> - **运行方式**：daemon **常驻前台**，不会自己脱离终端 —— 要放到后台就用系统自带的服务管理器，或把输出重定向到日志文件（`npm run daemon > daemon.log`）。注意 Windows 上 Node 的信号语义：别的进程发来的 `SIGTERM` 会**直接结束进程、不进 handler**（Node 在 Windows 上的既定行为），要优雅停机请在控制台按 `Ctrl-C`。
+> - **互斥**：`--screen` 与 `--daemon` 不能同时给，同时给时**在启动服务之前**就报错并以退出码 1 结束（不会先把频道启动一遍）。
+> - **无人应答**：daemon 模式下没有人能回答 `leave:confirm`，该事件只写日志并忽略，不会把进程挂死。
 
 ### 10.2 桌面端
 
@@ -681,6 +690,7 @@ start <id>
 | 额外 | — | TUI 复审：输入框拿不到焦点 / `Ctrl-C` 在读键期间失效 / `leave` 只发事件不执行 / `start`·`stop`·`delete` 缺失 / 极小终端布局越界 → 显式聚焦 + program 级 `Ctrl-C` + `leaveChannelNow` 两段确认 + 补齐命令分支 + 最小面板高度兜底 |
 | 额外 | — | TUI 日志面板鼠标滚轮无效（`contrib.log` 是 `interactive: false` 的 List，blessed 自带滚轮走 `select()` 直接 return）→ 自己监听 `element wheelup` / `element wheeldown` 并用 `scrollTo()` 精确设置 `childBase`，每格 3 行，用户上滚后新日志不再抢走视图 |
 | 额外 | — | TUI 频道表格超出面板高度的行被直接截断（`contrib.table` 内层同样是 `interactive: false` 的 List，blessed 自带滚轮无效）→ 屏幕级监听滚轮、按鼠标位置判定面板，`_tableOffset` 维护视图窗口，每格 3 行，边框标题显示可见的频道范围 |
+| 额外 | — | CLI 新增 `--daemon`：**无屏常驻模式**，按配置里的 `wasRunning` 恢复频道并持续运行，日志带时间戳、状态摘要只在变化时写，收到 SIGINT/SIGTERM 优雅停机（退出码 0），与 `--screen` 互斥 |
 
 ---
 
