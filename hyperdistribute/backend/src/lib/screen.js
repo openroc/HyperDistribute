@@ -34,6 +34,9 @@ const MIN_TABLE_HEIGHT = 5;
 // show something.
 const MIN_LOG_HEIGHT = 3;
 
+// How many lines the mouse wheel moves in the log panel.
+const LOG_SCROLL_STEP = 3;
+
 // The value that is shown when there is nothing to show. The desktop
 // application uses the same sign for the version and for the peers of a
 // channel that is not running.
@@ -342,6 +345,9 @@ class MainScreen extends EventEmitter {
     this.columnWidths = COLUMN_WIDTHS.slice();
     this.columnSpacing = 1;
     this.questionOpen = false;
+    // The log follows the newest line as long as the user does not scroll
+    // up to read an older one.
+    this._logFollow = true;
   }
 
   render() {
@@ -406,6 +412,17 @@ class MainScreen extends EventEmitter {
       left: 0,
       width: '100%',
       height: 10,
+    });
+
+    // The log is a list that is not interactive. The wheel handlers of
+    // blessed move the selection of a list, and a list that is not
+    // interactive ignores the selection - the wheel did nothing at all.
+    // The view of the log has to be scrolled by hand.
+    this.logPanel.on('element wheeldown', () => {
+      this._scrollLog(LOG_SCROLL_STEP);
+    });
+    this.logPanel.on('element wheelup', () => {
+      this._scrollLog(-LOG_SCROLL_STEP);
     });
 
     // Command input
@@ -562,9 +579,70 @@ class MainScreen extends EventEmitter {
     });
   }
 
+  // The line of the log that is shown at the top of the panel.
+  _logBase() {
+    const panel = this.logPanel;
+    if (!panel) return 0;
+    // childBase is the first line of the view. getScroll() adds the
+    // offset of the last line, so it cannot be used to remember the view.
+    if (typeof panel.childBase === 'number') return panel.childBase;
+    return panel.getScroll();
+  }
+
+  // The last line that the panel can show. The log is at the bottom when
+  // the view starts here.
+  _logMax() {
+    const panel = this.logPanel;
+    if (!panel) return 0;
+    const visible = Math.max(1, panel.height - panel.iheight);
+    return Math.max(0, panel.getScrollHeight() - visible);
+  }
+
+  _isLogAtBottom() {
+    return this._logBase() >= this._logMax();
+  }
+
+  // The label of the log panel shows which lines are visible. A scrollbar
+  // cannot be used here: the log is a list, so the panel itself has no
+  // lines the scrollbar could be drawn on.
+  _updateLogLabel() {
+    const panel = this.logPanel;
+    if (!panel) return;
+    const total = panel.items.length;
+    const visible = Math.max(1, panel.height - panel.iheight);
+    const base = Math.max(0, Math.min(this._logBase(), Math.max(0, total - 1)));
+    const text = this._isLogAtBottom()
+      ? 'Logs'
+      : `Logs ${base + 1}-${Math.min(total, base + visible)}/${total}`;
+    if (text === this._logLabel) return;
+    this._logLabel = text;
+    panel.setLabel(text);
+  }
+
+  // Moves the view of the log with the mouse wheel.
+  _scrollLog(delta) {
+    const panel = this.logPanel;
+    if (!panel) return;
+    const base = Math.max(0, Math.min(this._logBase() + delta, this._logMax()));
+    panel.scrollTo(base);
+    // The new lines only follow the bottom while the user is there.
+    this._logFollow = this._isLogAtBottom();
+    this._updateLogLabel();
+    this.screen.render();
+  }
+
   log(text) {
+    if (!this.logPanel) return;
     const ts = new Date().toLocaleTimeString();
+    // The log of contrib always scrolls to the bottom. That steals the view
+    // from someone who scrolls up to read an older line, so the view is
+    // given back - the log follows the bottom only while the user is at
+    // the bottom.
+    const follow = this._logFollow;
+    const base = this._logBase();
     this.logPanel.log(`${ts} ${text}`);
+    if (!follow) this.logPanel.scrollTo(base);
+    this._updateLogLabel();
     this.screen.render();
   }
 
@@ -695,6 +773,7 @@ module.exports = {
   MIN_COLUMN_WIDTHS,
   MIN_TABLE_HEIGHT,
   MIN_LOG_HEIGHT,
+  LOG_SCROLL_STEP,
   fitColumnWidths,
   fitTableLayout,
   ROLE_ORDER,
