@@ -348,9 +348,15 @@ class MainScreen extends EventEmitter {
     // The log follows the newest line as long as the user does not scroll
     // up to read an older one.
     this._logFollow = true;
+    // The TUI has left the terminal. After that nothing may be drawn and
+    // no new screen may be built.
+    this.destroyed = false;
   }
 
   render() {
+    // A screen that was destroyed must not be built again: the TUI has left
+    // the terminal and a new screen would take it over a second time.
+    if (this.destroyed) return;
     // The screen and its widgets are built once. Creating a new blessed screen
     // for every redraw stacked the screens on top of each other and piled up
     // stdin listeners, so a key press could trigger the exit more than once.
@@ -466,6 +472,9 @@ class MainScreen extends EventEmitter {
       if (text) {
         this.emit('command', text);
       }
+      // The command "exit" leaves the TUI while this handler runs: the
+      // screen is gone then, and it must not be used any more.
+      if (this.destroyed || !this.screen) return;
       // The input keeps the focus: the text box gives it up after every
       // command, and without the focus no further command can be typed.
       if (this.screen.focused !== this.inputPanel) {
@@ -632,7 +641,8 @@ class MainScreen extends EventEmitter {
   }
 
   log(text) {
-    if (!this.logPanel) return;
+    // A log line that arrives after the exit has no screen to go to.
+    if (this.destroyed || !this.screen || !this.logPanel) return;
     const ts = new Date().toLocaleTimeString();
     // The log of contrib always scrolls to the bottom. That steals the view
     // from someone who scrolls up to read an older line, so the view is
@@ -652,10 +662,12 @@ class MainScreen extends EventEmitter {
   }
 
   updateDriveStatus(data) {
+    // A status that arrives after the exit has no screen to go to.
+    if (this.destroyed || !this.screen) return;
     const list = Array.isArray(data) ? data : [];
     this.driveData = list;
     this._applyTable();
-    this.statsPanel.setContent(formatSummary(list));
+    if (this.statsPanel) this.statsPanel.setContent(formatSummary(list));
     this.screen.render();
   }
 
@@ -696,6 +708,13 @@ class MainScreen extends EventEmitter {
         if (done) return;
         done = true;
         this.questionOpen = false;
+        // The TUI was left while the question was open: the screen is gone
+        // and the question cannot be answered any more.
+        if (!this.screen) {
+          box.destroy();
+          resolve(answer);
+          return;
+        }
         this.screen.removeListener('keypress', onKey);
         if (input) {
           input.removeAllListeners('focus');
@@ -743,6 +762,16 @@ class MainScreen extends EventEmitter {
   // Leaves the terminal the way it was found. Without it the terminal
   // stays in the alternate screen after the TUI is left.
   destroy() {
+    // Nothing may build a screen again after the TUI was left.
+    this.destroyed = true;
+    // The command line must not give a command any more: a command that
+    // arrives after the exit would find a screen that does not exist.
+    if (this.inputPanel) {
+      this.inputPanel.removeAllListeners('submit');
+      // The text box reads the screen when it clears its value - it may only
+      // be cleared while the screen is still there.
+      if (this.screen) this.inputPanel.clearValue();
+    }
     if (this.screen && typeof this.screen.destroy === 'function') {
       this.screen.destroy();
     }
