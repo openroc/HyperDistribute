@@ -151,6 +151,10 @@ const COMMAND_HELP = [
   '  exit (or quit)                           leave the TUI',
   '  One word after the name is the folder, more words are the description.',
   '  A folder with a space in its name needs the option --folder "path".',
+  '  The id of a channel may be shortened - the beginning of it is enough when it',
+  '  belongs to only one channel. Otherwise the known channels are listed.',
+  '  This works for every command with an id - "join" is the exception: a channel',
+  '  has to be known before it can be joined.',
 ];
 
 // The named options of the commands.
@@ -249,6 +253,94 @@ function splitNameFolderDescription(positional, options) {
   return { folder, description };
 }
 
+// The channels that this device knows.
+//
+// The list is the one of the status snapshot. It holds every channel of the
+// configuration - also the ones that are not running - and the id that the
+// user has to type for it.
+function knownChannels(channelService) {
+  let snapshot = [];
+  try {
+    snapshot = channelService.getStatusSnapshot() || [];
+  } catch (err) {
+    // A service that cannot answer is not the same as a device without any
+    // channel - the user has to know which one it is.
+    return { ok: false, channels: [], error: (err && err.message) || String(err) };
+  }
+  if (!Array.isArray(snapshot)) {
+    return { ok: false, channels: [], error: 'the list of the channels is not a list' };
+  }
+  return {
+    ok: true,
+    error: null,
+    channels: snapshot.filter((entry) => entry && typeof entry.id === 'string' && entry.id),
+  };
+}
+
+// Finds the channel of an id or of the beginning of an id.
+//
+// Nobody wants to type 64 characters, so the beginning of the id is enough:
+//   - the whole id belongs to a channel: that channel is used
+//   - the beginning belongs to exactly one channel: that channel is used
+//   - the beginning belongs to more than one channel: the candidates are
+//     listed - a guess would be wrong too often
+//   - the beginning belongs to no channel: the known channels are listed
+//
+// The result carries the state: "exact", "prefix", "multiple", "none" or
+// "empty".
+function resolveChannelId(channelService, input) {
+  const raw = String(input === undefined || input === null ? '' : input).trim();
+  const known = knownChannels(channelService);
+  const channels = known.channels;
+  if (!raw) {
+    return { status: 'empty', input: raw, id: '', matches: [], channels, error: known.error };
+  }
+  const wanted = raw.toLowerCase();
+  const exact = channels.find((entry) => entry.id.toLowerCase() === wanted);
+  if (exact) {
+    return { status: 'exact', input: raw, id: exact.id, matches: [exact], channels, error: known.error };
+  }
+  const matches = channels.filter((entry) => entry.id.toLowerCase().startsWith(wanted));
+  if (matches.length === 1) {
+    return { status: 'prefix', input: raw, id: matches[0].id, matches, channels, error: known.error };
+  }
+  if (matches.length > 1) {
+    return { status: 'multiple', input: raw, id: '', matches, channels, error: known.error };
+  }
+  return { status: 'none', input: raw, id: '', matches: [], channels, error: known.error };
+}
+
+// Tells the user which channels there are when the id is not clear.
+//
+// The command is not carried out on a guess: the user sees the ids and types
+// a longer beginning of the one that is meant.
+function reportUnclearId(resolved) {
+  const raw = resolved.input;
+  if (resolved.status === 'multiple') {
+    log(`"${raw}" is the beginning of ${resolved.matches.length} channels:`);
+    for (const entry of resolved.matches) {
+      log(`  ${entry.id.slice(0, 12)}  ${entry.name || '(no name)'} [${entry.role || 'unknown'}]`);
+    }
+    log('  Type more characters of the id to pick one of them.');
+    return;
+  }
+  if (resolved.status === 'none') {
+    log(`No channel starts with "${raw}".`);
+    if (resolved.error) {
+      log(`  The channels of this device could not be read: ${resolved.error}`);
+      return;
+    }
+    if (!resolved.channels.length) {
+      log('  There are no channels on this device yet.');
+      return;
+    }
+    log('  The channels of this device:');
+    for (const entry of resolved.channels) {
+      log(`  ${entry.id.slice(0, 12)}  ${entry.name || '(no name)'} [${entry.role || 'unknown'}]`);
+    }
+  }
+}
+
 // Opens a folder in the file manager of the system.
 //
 // The folder is handed over as an argument, never as part of a command line
@@ -282,6 +374,25 @@ async function runTuiCommand(channelService, parts, ask) {
   const askUser = typeof ask === 'function' ? ask : null;
   const cmd = parts[0];
   const { options, positional } = parseCommandArgs(parts.slice(1));
+
+  // The channel of a command that takes an id.
+  //
+  // The id of a channel is 64 characters long - nobody wants to type all of
+  // them. The beginning of the id is enough when it belongs to exactly one
+  // channel. When it belongs to more than one channel, or to none, the
+  // known channels are listed and the command is not carried out - a guess
+  // would be wrong too often, and the command can destroy something.
+  //
+  // The result is the whole id of the channel, or an empty string when the
+  // id is not clear.
+  const takeChannelId = (raw) => {
+    const resolved = resolveChannelId(channelService, raw);
+    if (resolved.status === 'exact' || resolved.status === 'prefix') {
+      return resolved.id;
+    }
+    reportUnclearId(resolved);
+    return '';
+  };
 
   switch (cmd) {
     case 'help':
@@ -319,11 +430,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'start': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: start <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const info = await channelService.getChannelInfo(id, {});
       if (!info) {
         log(`The channel "${id}" does not exist.`);
@@ -334,11 +448,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'stop': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: stop <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const info = await channelService.getChannelInfo(id, {});
       if (!info) {
         log(`The channel "${id}" does not exist.`);
@@ -349,11 +466,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'delete': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: delete <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const info = await channelService.getChannelInfo(id, {});
       if (!info) {
         log(`The channel "${id}" does not exist.`);
@@ -379,11 +499,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'leave': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: leave <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
 
       let info = null;
       try {
@@ -448,11 +571,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'info': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: info <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const info = await channelService.getChannelInfo(id, {});
       if (!info) {
         log(`The channel "${id}" does not exist.`);
@@ -462,11 +588,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'set-desc': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: set-desc <id> [text]');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const description = options.description !== undefined
         ? options.description
         : positional.slice(1).join(' ');
@@ -481,22 +610,28 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'restore': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: restore <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const result = await channelService.restoreFromDrive(id);
       log(`Restored ${result.restored} of ${result.missing} missing files from the channel drive.`);
       break;
     }
     case 'add-file': {
-      const id = positional[0];
+      const wanted = positional[0];
       const filePath = positional.slice(1).join(' ');
-      if (!id || !filePath) {
+      if (!wanted || !filePath) {
         log('Usage: add-file <id> <path>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const absolute = path.resolve(filePath);
       if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
         log(`The file "${filePath}" does not exist.`);
@@ -510,12 +645,15 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'delete-file': {
-      const id = positional[0];
+      const wanted = positional[0];
       const filePath = positional.slice(1).join(' ');
-      if (!id || !filePath) {
+      if (!wanted || !filePath) {
         log('Usage: delete-file <id> <path>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const result = channelService.deleteLocalFile(id, filePath);
       if (!result || result.ok !== true) {
         log(result && result.error ? result.error : `Could not delete "${filePath}".`);
@@ -525,21 +663,27 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'open-local': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: open-local <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const result = openFolderInFileManager(channelService.getLocalPath(id));
       log(result.ok ? `Opened ${channelService.getLocalPath(id)}.` : result.error);
       break;
     }
     case 'open-storage': {
-      const id = positional[0];
-      if (!id) {
+      const wanted = positional[0];
+      if (!wanted) {
         log('Usage: open-storage <id>');
         break;
       }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
       const result = openFolderInFileManager(channelService.getStoragePath(id));
       log(result.ok ? `Opened ${channelService.getStoragePath(id)}.` : result.error);
       break;
