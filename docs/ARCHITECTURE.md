@@ -192,6 +192,14 @@ startTime, writerChain / readerChain（同步串行链）
 - 中部：`contrib.table` 频道表格，按角色分组（Writers 在前、Readers 在后，未知角色归入 Other 而不是丢失）；列宽随终端宽度收缩，描述列先让步。
   > 表格列：Name / Role / Status / Size / Ver / Peers / Uptime / Description。原来的 "DHT" 列恒为 0（快照里从来没有 `dhtPort` 字段），已删除。
 - 下部：`contrib.log` 日志面板；终端太矮时隐藏日志面板，表格优先。
+- **日志面板支持鼠标滚轮**：`contrib.log` 内部是 `interactive: false` 的 List，
+blessed 自带的滚轮处理（走 `select()`，在 `!interactive` 时直接 return）对它完全无效。
+因此 `screen.js` 自己监听 `'element wheeldown'` / `'element wheelup'`
+（blessed 会把鼠标事件冒泡成 `element <action>`），每滚一格移动 `LOG_SCROLL_STEP = 3` 行，
+调用 `panel.scrollTo(base)` 精确设置 `childBase`，并夹在 `[0, max]` 之间。
+面板的边框标题显示当前可见行范围（如 `Logs 10-18/21`），让用户看得出还有多少内容可滚：blessed 只给「自身有内容行 `_clines`」的可滚动控件绘制滚动条，而 `contrib.log` 是 List（条目是子元素、面板自身 `_clines.length === 1`），滚动条不会被画出来，所以改用边框标题作为位置指示器。
+**粘底语义**：用户向上滚动后（`_logFollow = false`），新日志行不再把视图拽回底部；
+滚回底部后自动恢复跟随。滚轮只作用于日志面板，不影响频道表格与命令输入框。
 - 底部：`blessed.textbox` 命令输入框（回车执行命令）。`_createScreen()` 在 `append()` 之后**显式 `inputPanel.focus()`** —— 否则输入框永远拿不到焦点，TUI 根本无法输入任何命令。
 - 退出：输入 `exit`（或 `quit`）命令，或按 `Ctrl-C`。`Ctrl-C` 注册在 **program 级**（`screen.program.key('C-c')`）—— 屏幕级 `screen.key()` 在 `grabKeys` 为真（命令输入框正在读键）时收不到按键，命令行读键期间 `Ctrl-C` 会完全失效。`exit` **不进入命令队列**，立即退出，不会被排队中的命令或打开的确认框挡住。
 - 确认框：自建 `askYesNo(message, defaultAnswer)`（`blessed.box` + 屏幕级 keypress），**不再使用 `blessed.question`** —— 后者回调给的是布尔值、且 Enter 默认返回 `true`，对删除本地副本这类破坏性操作是危险的默认值。`y` = 是，`n` / `Esc` = 否，`Enter` = 默认值（**破坏性操作一律默认否**）。确认框打开时输入框停止读键（`screen.grabKeys = false` + 临时移出 focus 监听），关闭时 `box.destroy()` 并从 `screen.history` 移除，输入框恢复读键。
@@ -492,6 +500,8 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 - `leave` 命令真正调用 `leaveChannelNow`；离开与删除都需要用户确认，且默认否。
 - `start` / `stop` / `delete` 不再只是帮助文本里的条目，命令分支已补齐。
 - 极小终端下面板不再重叠，也不会出现负的高度。
+- TUI 日志面板支持鼠标滚轮滚动（此前滚轮完全无效）。
+- TUI 所有带 id 的命令都支持用频道 id 的开头快速匹配（此前必须输入完整 64 位 id，错一个字符就找不到频道；`join` 除外）。
 - preload 暴露 `removeListener`。
 - IPC 频道名单收敛为 `shared/channels.json` 单一来源；死频道 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 已删除。
 
@@ -544,7 +554,7 @@ TUI 内可用命令（与桌面端功能对齐）：
 | `leave <id>` | 离开频道，**两段确认**：① 是否离开；② 是否删除本机本地副本（默认否）。确认后调用 `leaveChannelNow(id, deleteLocalData)`，与桌面端一致 |
 | `list` | 列出频道（含完整 id） |
 | `info <id> [--filter <text>]` | 频道详情：本地目录与 drive 清单，可按文件名过滤 |
-| `set-desc <id> [text]` | 设置频道描述 |
+| `set-desc <id> [text]` | 设置频道描述。**id 可以只写开头**（见下方说明） |
 | `restore <id>` | 从 drive 恢复本地缺失文件 |
 | `add-file <id> <path>` / `delete-file <id> <path>` | 添加 / 删除本地文件 |
 | `open-local <id>` / `open-storage <id>` | 在文件管理器中打开目录 |
@@ -552,6 +562,8 @@ TUI 内可用命令（与桌面端功能对齐）：
 | `about` | 版本与运行时信息（同桌面端 About 页） |
 | `help` | 帮助 |
 | `exit` / `quit` | 退出 TUI（等价于 `Ctrl-C`） |
+
+> **id 快速匹配**：所有**带 id 的命令**（`set-desc` / `info` / `start` / `stop` / `delete` / `leave` / `restore` / `add-file` / `delete-file` / `open-local` / `open-storage`）的 id 都不用写全 64 位 —— 开头只要能**唯一**对上某个频道就直接执行（执行的一律用完整 id）；开头对不上（0 个）或对得上多个（>1 个）都**不执行**，而是列出候选（id 前 12 位 + 名称 + 角色）并提示再多写几个字符。匹配**不区分大小写**；写全 id 时的行为与原来完全一致。`join` 是唯一的例外：要加入的频道本机还不认识，不能拿开头去匹配。若本机频道列表读取失败（而不是「没有频道」），会直接报出读取失败的原因，不伪装成「本机没有频道」。
 
 > 参数解析：`--option value` 与 `--option=value` 都支持；`--desc` / `--folder` 不会把下一个 `--option` 当成自己的值吞掉。
 
@@ -656,6 +668,7 @@ start <id>
 | 额外 | — | v1.0.1：新增 About 页面（顶栏 `Channels` 右侧入口）与 `app:version` 频道，版本号由主进程上报；版本号统一升到 1.0.1 |
 | 额外 | — | v1.0.2：作者名改为 openroc；许可与仓库根 LICENSE 对齐为 Apache-2.0，并把许可正文随安装包分发 |
 | 额外 | — | TUI 复审：输入框拿不到焦点 / `Ctrl-C` 在读键期间失效 / `leave` 只发事件不执行 / `start`·`stop`·`delete` 缺失 / 极小终端布局越界 → 显式聚焦 + program 级 `Ctrl-C` + `leaveChannelNow` 两段确认 + 补齐命令分支 + 最小面板高度兜底 |
+| 额外 | — | TUI 日志面板鼠标滚轮无效（`contrib.log` 是 `interactive: false` 的 List，blessed 自带滚轮走 `select()` 直接 return）→ 自己监听 `element wheelup` / `element wheeldown` 并用 `scrollTo()` 精确设置 `childBase`，每格 3 行，用户上滚后新日志不再抢走视图 |
 
 ---
 

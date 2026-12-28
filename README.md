@@ -114,8 +114,12 @@ npm start
 
 This launches the blessed-based TUI:
 
-- **left** — channel table (name, role, status, size, version, peers, uptime)
-- **right** — live log panel
+![HyperDistribute terminal UI — an overview bar (channels / running / writers / readers) on top, the channel table below it grouped by role with three running writer channels and one running reader channel (name, role, status, size, drive version, peer count, uptime, description), the live log panel underneath, and the command input at the bottom](screenshots/hd-tui.jpg)
+
+- **top** — overview bar (channels / running / writers / readers)
+- **middle** — channel table (name, role, status, size, version, peers, uptime,
+  description), grouped by role
+- **below** — live log panel
 - **bottom** — command input (`Enter` to run, `q` or `Ctrl-C` to quit)
 
 TUI commands:

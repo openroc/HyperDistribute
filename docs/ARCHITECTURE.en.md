@@ -211,6 +211,18 @@ grid any more; `_layout()` recomputes them on startup and on every `resize`):
   > contained `dhtPort`.
 - Bottom: the `contrib.log` log panel; in a terminal that is too short the log is
   hidden — the channels come first.
+- **The log panel scrolls with the mouse wheel**: `contrib.log` is a list with
+  `interactive: false`, so the wheel handling that blessed ships (it drives
+  `select()`, which returns early when the list is not interactive) does nothing at
+  all. `screen.js` therefore listens to `'element wheeldown'` / `'element wheelup'`
+  itself (blessed bubbles the mouse events up as `element <action>`) and moves
+  `LOG_SCROLL_STEP = 3` lines per notch by calling `panel.scrollTo(base)`, which
+  sets `childBase` exactly; the result is clamped to `[0, max]`. The panel shows a
+  the visible range in its border title (e.g. `Logs 10-18/21`) instead of a scrollbar: blessed only draws a scrollbar for scrollable widgets that own content lines (`_clines`), and `contrib.log` is a list whose entries are child elements, so a scrollbar would never be painted.
+  **Sticky bottom**: once the user has scrolled up (`_logFollow = false`) new log
+  lines no longer pull the view back to the bottom; scrolling back to the bottom
+  resumes the follow. The wheel only affects the log panel — neither the channel
+  table nor the command input.
 - The `blessed.textbox` command input at the very bottom (enter runs the command).
   `_createScreen()` calls `inputPanel.focus()` explicitly after the `append()` —
   without it the input never gets the focus and not a single command can be typed.
@@ -542,6 +554,8 @@ does the real boundary checking.
   help text.
 - The panels no longer overlap and never get a negative height in a very small
   terminal.
+- The TUI log panel scrolls with the mouse wheel (before, the wheel did nothing).
+- Every command of the TUI with an id matches the beginning of the channel id (before, the whole 64 characters had to be typed and one wrong character hid the channel; `join` is the exception).
 
 ---
 
@@ -601,7 +615,7 @@ TUI commands (aligned with the desktop application):
 | `leave <id>` | Leaves a channel, **two confirmations**: (1) leave at all, (2) delete the local copy on this device (the default is no). Afterwards `leaveChannelNow(id, deleteLocalData)` is called, exactly like the desktop app |
 | `list` | Lists the channels (with the whole id) |
 | `info <id> [--filter <text>]` | The report of a channel: local folder and drive listing, filterable by name |
-| `set-desc <id> [text]` | Sets the description of a channel |
+| `set-desc <id> [text]` | Sets the description of a channel. **The id may be shortened** (see below) |
 | `restore <id>` | Restores the missing local files from the drive |
 | `add-file <id> <path>` / `delete-file <id> <path>` | Adds / deletes a local file |
 | `open-local <id>` / `open-storage <id>` | Opens a folder in the file manager |
@@ -609,6 +623,19 @@ TUI commands (aligned with the desktop application):
 | `about` | Version and runtime information (like the About page of the desktop app) |
 | `help` | The list of the commands |
 | `exit` / `quit` | Leaves the TUI (the same as `Ctrl-C`) |
+
+Quick match of the id: every **command with an id** (`set-desc` / `info` / `start` /
+`stop` / `delete` / `leave` / `restore` / `add-file` / `delete-file` / `open-local` /
+`open-storage`) does not need the whole 64 characters — if the beginning of the id
+belongs to **exactly one** channel, that channel is used (always with its whole id). If
+it belongs to no channel (0) or to more than one channel (>1), **nothing is changed**:
+the candidates are listed (the first 12 characters of the id, the name and the role) and
+the user is asked to type more characters. The beginning is matched without regard to
+the case; a whole id behaves exactly as before. `join` is the only exception: a channel
+that is going to be joined is not known to this device yet, so it cannot be matched by
+its beginning. When the list of the channels of the device cannot be read (which is
+not the same as a device without any channel), the reason of the failure is reported
+instead of a wrong "no channels on this device yet".
 
 Option parsing: both `--option value` and `--option=value` are understood; `--desc`
 and `--folder` never swallow the next `--option` as their value.
@@ -716,6 +743,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | The IPC channel list was duplicated in three places → consolidated into `shared/channels.json`; the dead channels `config:get` / `config:set` / `peer:list` / `peer:disconnected` were removed |
 | Extra | — | v1.0.1: new About page (entry next to Channels in the top bar) and the `app:version` channel, the version is reported by the main process. v1.0.2: the author is now openroc and the license matches the root LICENSE (Apache-2.0); the license text ships with the installer |
 | Extra | — | TUI review: the command input never got the focus / `Ctrl-C` was dead while the keys were read / `leave` only emitted an event / `start`, `stop` and `delete` were missing / the layout broke in very small terminals → explicit focus + a program level `Ctrl-C` + `leaveChannelNow` with two confirmations + the missing command branches + minimum panel heights |
+| Extra | — | The mouse wheel did nothing in the TUI log panel (`contrib.log` is a list with `interactive: false`, so the wheel handling that blessed ships returns early through `select()`) → listen to `element wheelup` / `element wheeldown` ourselves and use `scrollTo()` to set `childBase` exactly, three lines per notch, and a new line no longer steals the view of a user who scrolled up |
 
 ---
 
