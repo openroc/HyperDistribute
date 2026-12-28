@@ -37,6 +37,9 @@ const MIN_LOG_HEIGHT = 3;
 // How many lines the mouse wheel moves in the log panel.
 const LOG_SCROLL_STEP = 3;
 
+// How many channels the mouse wheel moves in the table of the channels.
+const TABLE_SCROLL_STEP = 3;
+
 // The value that is shown when there is nothing to show. The desktop
 // application uses the same sign for the version and for the peers of a
 // channel that is not running.
@@ -208,9 +211,14 @@ function buildChannelRow(channel, widths = COLUMN_WIDTHS) {
 // The channels are grouped by their role: the writers first, the readers
 // second. Every group starts with a line that names it - the same order as
 // in the desktop application.
-function buildChannelRows(channels, widths = COLUMN_WIDTHS) {
+//
+// The kinds say which row is a channel and which row is the head of a
+// group: the table has to know the difference to count the channels that
+// are shown.
+function buildChannelRowsWithKinds(channels, widths = COLUMN_WIDTHS) {
   const list = (Array.isArray(channels) ? channels : []).filter(Boolean);
   const rows = [];
+  const kinds = [];
   const grouped = [];
   for (const role of ROLE_ORDER) {
     const group = list.filter((channel) => channel.role === role);
@@ -225,9 +233,18 @@ function buildChannelRows(channels, widths = COLUMN_WIDTHS) {
   for (const group of grouped) {
     const label = ROLE_LABELS[group.role] || 'Other';
     rows.push([label + ' (' + group.channels.length + ')', '', '', '', '', '', '', '']);
-    for (const channel of group.channels) rows.push(buildChannelRow(channel, widths));
+    kinds.push('group');
+    for (const channel of group.channels) {
+      rows.push(buildChannelRow(channel, widths));
+      kinds.push('channel');
+    }
   }
-  return rows;
+  return { rows, kinds };
+}
+
+// The rows of the table.
+function buildChannelRows(channels, widths = COLUMN_WIDTHS) {
+  return buildChannelRowsWithKinds(channels, widths).rows;
 }
 
 // One entry of a file listing.
@@ -348,6 +365,14 @@ class MainScreen extends EventEmitter {
     // The log follows the newest line as long as the user does not scroll
     // up to read an older one.
     this._logFollow = true;
+    // The first channel that is shown in the table. The table shows
+    // only the channels that fit into the panel - the rest is reached
+    // with the mouse wheel.
+    this._tableOffset = 0;
+    // The rows of the table and the kind of every row ('group' or
+    // 'channel').
+    this._tableRows = [];
+    this._tableKinds = [];
     // The TUI has left the terminal. After that nothing may be drawn and
     // no new screen may be built.
     this.destroyed = false;
@@ -429,6 +454,23 @@ class MainScreen extends EventEmitter {
     });
     this.logPanel.on('element wheelup', () => {
       this._scrollLog(-LOG_SCROLL_STEP);
+    });
+
+    // The table of the channels is a box with a list in it, and the
+    // list is not interactive: the wheel of blessed moves the selection
+    // of a list and a list that is not interactive ignores the
+    // selection - the wheel did nothing at all. The rows of the table
+    // have to be moved by hand.
+    //
+    // The wheel is read on the screen and not on the table: a table that
+    // listens to the mouse itself would take the focus away from the
+    // command line and no further command could be typed. The position
+    // of the mouse decides which panel is scrolled.
+    this.screen.on('wheeldown', (data) => {
+      if (this._pointerOn(this.drivePanel, data)) this._scrollTable(TABLE_SCROLL_STEP);
+    });
+    this.screen.on('wheelup', (data) => {
+      if (this._pointerOn(this.drivePanel, data)) this._scrollTable(-TABLE_SCROLL_STEP);
     });
 
     // Command input
@@ -567,25 +609,101 @@ class MainScreen extends EventEmitter {
     const usable = Math.max(COLUMN_WIDTHS.length, width - 3);
     const layout = fitTableLayout(usable, 1);
     const widths = layout.widths;
-    const changed = !this.columnWidths
-      || layout.spacing !== this.columnSpacing
-      || widths.some((value, index) => value !== this.columnWidths[index]);
     this.columnWidths = widths;
     this.columnSpacing = layout.spacing;
     if (this.drivePanel) {
       this.drivePanel.options.columnWidth = widths;
       this.drivePanel.options.columnSpacing = layout.spacing;
-      if (changed) this._applyTable();
+      // The table is written again: the width of the columns and the
+      // height of the panel decide which channels are shown.
+      this._applyTable();
     }
   }
 
   // Writes the channels into the table.
+  //
+  // Only the channels that fit into the panel are written into it -
+  // the rest is reached with the mouse wheel. The first channel that
+  // is shown is remembered in this._tableOffset, so that a new status
+  // does not throw the view back to the top.
   _applyTable() {
     if (!this.drivePanel) return;
+    const visible = this._tableVisible();
+    const built = buildChannelRowsWithKinds(this.driveData, this.columnWidths);
+    this._tableRows = built.rows;
+    this._tableKinds = built.kinds;
+    const max = Math.max(0, this._tableRows.length - visible);
+    if (this._tableOffset > max) this._tableOffset = max;
+    if (this._tableOffset < 0) this._tableOffset = 0;
     this.drivePanel.setData({
       headers: HEADERS,
-      data: buildChannelRows(this.driveData, this.columnWidths),
+      data: this._tableRows.slice(this._tableOffset, this._tableOffset + visible),
     });
+    this._updateTableLabel();
+  }
+
+  // How many channels the table shows at the same time.
+  //
+  // The table spends four of its rows on the border and on the header
+  // - the rest is left for the channels.
+  _tableVisible() {
+    const panel = this.drivePanel;
+    if (!panel) return 1;
+    return Math.max(1, panel.height - 4);
+  }
+
+  // The first line that is not shown any more.
+  _tableMax() {
+    return Math.max(0, this._tableRows.length - this._tableVisible());
+  }
+
+  _isTableAtBottom() {
+    return this._tableOffset >= this._tableMax();
+  }
+
+  // The label of the table shows which channels are visible. The table
+  // is a box with a list in it and has no scrollbar of its own.
+  _updateTableLabel() {
+    const panel = this.drivePanel;
+    if (!panel) return;
+    const visible = this._tableVisible();
+    const kinds = this._tableKinds;
+    const total = kinds.filter((kind) => kind === 'channel').length;
+    const offset = Math.max(0, Math.min(this._tableOffset, Math.max(0, kinds.length - 1)));
+    // The channels that are above the window and the ones that are in it.
+    const before = kinds.slice(0, offset).filter((kind) => kind === 'channel').length;
+    const shown = kinds.slice(offset, offset + visible).filter((kind) => kind === 'channel').length;
+    let text = 'Channels';
+    if (shown < total) {
+      const first = before + 1;
+      const last = before + shown;
+      // A panel that is too small for a channel shows none of them.
+      text = shown > 0 ? `Channels ${first}-${last}/${total}` : `Channels 0/${total}`;
+    }
+    if (text === this._tableLabel) return;
+    this._tableLabel = text;
+    panel.setLabel(text);
+  }
+
+  // Moves the view of the table with the mouse wheel.
+  _scrollTable(delta) {
+    if (this.destroyed || !this.screen || !this.drivePanel) return;
+    const next = Math.max(0, Math.min(this._tableOffset + delta, this._tableMax()));
+    if (next === this._tableOffset) return;
+    this._tableOffset = next;
+    this._applyTable();
+    this.screen.render();
+  }
+
+  // Is the mouse over the panel? The position of the mouse decides
+  // which panel the wheel belongs to.
+  _pointerOn(panel, data) {
+    if (!panel || !data) return false;
+    if (panel.hidden) return false;
+    const pos = panel.lpos;
+    if (!pos) return false;
+    return data.x >= pos.xi && data.x < pos.xl
+      && data.y >= pos.yi && data.y < pos.yl;
   }
 
   // The line of the log that is shown at the top of the panel.
@@ -665,7 +783,16 @@ class MainScreen extends EventEmitter {
     // A status that arrives after the exit has no screen to go to.
     if (this.destroyed || !this.screen) return;
     const list = Array.isArray(data) ? data : [];
+    // The view of the table keeps its place while the channels change.
+    // It follows the new channels only while the user is at the bottom
+    // of a list that does not fit into the panel.
+    //
+    // A list that fits is at the bottom as well: without the second part
+    // of the rule the view would jump to the last channel as soon as
+    // there are more channels than the panel can show.
+    const follow = this._tableOffset > 0 && this._isTableAtBottom();
     this.driveData = list;
+    if (follow) this._tableOffset = Number.MAX_SAFE_INTEGER;
     this._applyTable();
     if (this.statsPanel) this.statsPanel.setContent(formatSummary(list));
     this.screen.render();
@@ -794,6 +921,7 @@ module.exports = {
   formatSummary,
   buildChannelRow,
   buildChannelRows,
+  buildChannelRowsWithKinds,
   formatFileEntry,
   formatChannelInfo,
   formatRuntimeInfo,
@@ -803,6 +931,7 @@ module.exports = {
   MIN_TABLE_HEIGHT,
   MIN_LOG_HEIGHT,
   LOG_SCROLL_STEP,
+  TABLE_SCROLL_STEP,
   fitColumnWidths,
   fitTableLayout,
   ROLE_ORDER,

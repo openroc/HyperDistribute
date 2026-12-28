@@ -199,7 +199,17 @@ blessed 自带的滚轮处理（走 `select()`，在 `!interactive` 时直接 re
 调用 `panel.scrollTo(base)` 精确设置 `childBase`，并夹在 `[0, max]` 之间。
 面板的边框标题显示当前可见行范围（如 `Logs 10-18/21`），让用户看得出还有多少内容可滚：blessed 只给「自身有内容行 `_clines`」的可滚动控件绘制滚动条，而 `contrib.log` 是 List（条目是子元素、面板自身 `_clines.length === 1`），滚动条不会被画出来，所以改用边框标题作为位置指示器。
 **粘底语义**：用户向上滚动后（`_logFollow = false`），新日志行不再把视图拽回底部；
-滚回底部后自动恢复跟随。滚轮只作用于日志面板，不影响频道表格与命令输入框。
+滚回底部后自动恢复跟随。鼠标在日志面板里滚动时，不影响频道表格与命令输入框（表格自己的滚轮见下一条）。
+- **频道表格支持鼠标滚轮**：频道数超过面板高度时，超出的行此前被直接截断，没有任何提示。
+`contrib.table` 内层同样是 `interactive: false` 的 List，blessed 自带的滚轮对它无效，
+因此 `screen.js` 在**屏幕级**监听 `'wheeldown'` / `'wheelup'`，再用面板的 `lpos` 判断鼠标落在哪个面板上
+（表格不监听鼠标自身：那样会让表格抢走焦点，用户就无法再输入命令）。
+鼠标落在表格面板内时，`_scrollTable()` 每滚一格移动 `TABLE_SCROLL_STEP = 3` 行；
+表格只写入当前可见的那些行（可见行数 = 面板高度 - 4：上下边框 2 行 + 表头 1 行 + 余 1），视图位置存在 `_tableOffset` 里。
+边框标题显示当前可见的**频道**范围（如 `Channels 10-30/30`）——计的是频道而不是表格行：
+分组标题行（`Writers (3)`）不是频道，所以 `buildChannelRowsWithKinds()` 会同时给出每一行的种类。
+状态刷新不会把用户拽回顶部：视图停在原处，只有当用户已经滚到一份「装不下」的列表底部时，新出现的频道才会被跟到底部。
+终端尺寸变化后可见行数随之改变，视图位置会被夹回合法范围。
 - 底部：`blessed.textbox` 命令输入框（回车执行命令）。`_createScreen()` 在 `append()` 之后**显式 `inputPanel.focus()`** —— 否则输入框永远拿不到焦点，TUI 根本无法输入任何命令。
 - 退出：输入 `exit`（或 `quit`）命令，或按 `Ctrl-C`。`Ctrl-C` 注册在 **program 级**（`screen.program.key('C-c')`）—— 屏幕级 `screen.key()` 在 `grabKeys` 为真（命令输入框正在读键）时收不到按键，命令行读键期间 `Ctrl-C` 会完全失效。`exit` **不进入命令队列**，立即退出，不会被排队中的命令或打开的确认框挡住。
 - 确认框：自建 `askYesNo(message, defaultAnswer)`（`blessed.box` + 屏幕级 keypress），**不再使用 `blessed.question`** —— 后者回调给的是布尔值、且 Enter 默认返回 `true`，对删除本地副本这类破坏性操作是危险的默认值。`y` = 是，`n` / `Esc` = 否，`Enter` = 默认值（**破坏性操作一律默认否**）。确认框打开时输入框停止读键（`screen.grabKeys = false` + 临时移出 focus 监听），关闭时 `box.destroy()` 并从 `screen.history` 移除，输入框恢复读键。
@@ -501,6 +511,7 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 - `start` / `stop` / `delete` 不再只是帮助文本里的条目，命令分支已补齐。
 - 极小终端下面板不再重叠，也不会出现负的高度。
 - TUI 日志面板支持鼠标滚轮滚动（此前滚轮完全无效）。
+- TUI 频道表格支持鼠标滚轮滚动，频道数超过面板高度时不再被截断。
 - TUI 所有带 id 的命令都支持用频道 id 的开头快速匹配（此前必须输入完整 64 位 id，错一个字符就找不到频道；`join` 除外）。
 - preload 暴露 `removeListener`。
 - IPC 频道名单收敛为 `shared/channels.json` 单一来源；死频道 `config:get` / `config:set` / `peer:list` / `peer:disconnected` 已删除。
@@ -669,6 +680,7 @@ start <id>
 | 额外 | — | v1.0.2：作者名改为 openroc；许可与仓库根 LICENSE 对齐为 Apache-2.0，并把许可正文随安装包分发 |
 | 额外 | — | TUI 复审：输入框拿不到焦点 / `Ctrl-C` 在读键期间失效 / `leave` 只发事件不执行 / `start`·`stop`·`delete` 缺失 / 极小终端布局越界 → 显式聚焦 + program 级 `Ctrl-C` + `leaveChannelNow` 两段确认 + 补齐命令分支 + 最小面板高度兜底 |
 | 额外 | — | TUI 日志面板鼠标滚轮无效（`contrib.log` 是 `interactive: false` 的 List，blessed 自带滚轮走 `select()` 直接 return）→ 自己监听 `element wheelup` / `element wheeldown` 并用 `scrollTo()` 精确设置 `childBase`，每格 3 行，用户上滚后新日志不再抢走视图 |
+| 额外 | — | TUI 频道表格超出面板高度的行被直接截断（`contrib.table` 内层同样是 `interactive: false` 的 List，blessed 自带滚轮无效）→ 屏幕级监听滚轮、按鼠标位置判定面板，`_tableOffset` 维护视图窗口，每格 3 行，边框标题显示可见的频道范围 |
 
 ---
 

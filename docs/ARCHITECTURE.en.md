@@ -221,8 +221,27 @@ grid any more; `_layout()` recomputes them on startup and on every `resize`):
   the visible range in its border title (e.g. `Logs 10-18/21`) instead of a scrollbar: blessed only draws a scrollbar for scrollable widgets that own content lines (`_clines`), and `contrib.log` is a list whose entries are child elements, so a scrollbar would never be painted.
   **Sticky bottom**: once the user has scrolled up (`_logFollow = false`) new log
   lines no longer pull the view back to the bottom; scrolling back to the bottom
-  resumes the follow. The wheel only affects the log panel — neither the channel
-  table nor the command input.
+  resumes the follow. A wheel over the log panel does not affect the channel table
+  nor the command input (the table has its own wheel, see below).
+- **The channel table scrolls with the mouse wheel**: channels that did not fit into
+  the panel were cut off without a word before. The inner list of `contrib.table` is
+  a list with `interactive: false` as well, so the wheel handling that blessed ships
+  does nothing on it. `screen.js` therefore listens to `'wheeldown'` / `'wheelup'`
+  on the **screen** and uses the `lpos` of the panel to find out which panel the
+  mouse is over (the table does not listen to the mouse itself: that would take the
+  focus away from the command line and no further command could be typed).
+  While the mouse is over the table, `_scrollTable()` moves `TABLE_SCROLL_STEP = 3`
+  rows per notch. Only the rows that fit into the panel are written into the table
+  (visible rows = height of the panel - 4: two border rows, the header and one
+  more), and the place of the view is kept in `_tableOffset`.
+  The border title shows the range of the visible **channels** (e.g.
+  `Channels 10-30/30`) - it counts the channels and not the lines of the table: a
+  group head (`Writers (3)`) is not a channel, so `buildChannelRowsWithKinds()`
+  returns the kind of every row next to the rows themselves.
+  A new status does not throw the view back to the top: the view keeps its place,
+  and only a user who already scrolled to the bottom of a list that does not fit
+  sees the new channels. After a resize the number of visible rows changes and the
+  place of the view is clamped into the valid range.
 - The `blessed.textbox` command input at the very bottom (enter runs the command).
   `_createScreen()` calls `inputPanel.focus()` explicitly after the `append()` —
   without it the input never gets the focus and not a single command can be typed.
@@ -555,6 +574,7 @@ does the real boundary checking.
 - The panels no longer overlap and never get a negative height in a very small
   terminal.
 - The TUI log panel scrolls with the mouse wheel (before, the wheel did nothing).
+- The TUI channel table scrolls with the mouse wheel - channels that do not fit into the panel are no longer cut off.
 - Every command of the TUI with an id matches the beginning of the channel id (before, the whole 64 characters had to be typed and one wrong character hid the channel; `join` is the exception).
 
 ---
@@ -744,6 +764,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | v1.0.1: new About page (entry next to Channels in the top bar) and the `app:version` channel, the version is reported by the main process. v1.0.2: the author is now openroc and the license matches the root LICENSE (Apache-2.0); the license text ships with the installer |
 | Extra | — | TUI review: the command input never got the focus / `Ctrl-C` was dead while the keys were read / `leave` only emitted an event / `start`, `stop` and `delete` were missing / the layout broke in very small terminals → explicit focus + a program level `Ctrl-C` + `leaveChannelNow` with two confirmations + the missing command branches + minimum panel heights |
 | Extra | — | The mouse wheel did nothing in the TUI log panel (`contrib.log` is a list with `interactive: false`, so the wheel handling that blessed ships returns early through `select()`) → listen to `element wheelup` / `element wheeldown` ourselves and use `scrollTo()` to set `childBase` exactly, three lines per notch, and a new line no longer steals the view of a user who scrolled up |
+| Extra | — | The channels that did not fit into the TUI table were cut off (`contrib.table` holds a list with `interactive: false` as well, so the wheel handling that blessed ships does nothing) → listen to the wheel on the screen, find the panel by the position of the mouse, keep the window of the view in `_tableOffset`, three rows per notch, and show the range of the visible channels in the border title |
 
 ---
 
