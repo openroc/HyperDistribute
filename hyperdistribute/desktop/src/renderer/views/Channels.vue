@@ -86,6 +86,13 @@
                 <div class="ch-metric" title="The peers that are connected to this channel right now."><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
                 <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
               </div>
+              <!-- The discovery line only shows up when there is something to
+                   say: a channel without peers is not an error, but the user
+                   has to be able to see that the DHT is looking for somebody. -->
+              <div v-if="discoveryNote(ch)" class="ch-discovery" :title="discoveryNote(ch)">
+                <i class="bi bi-broadcast"></i>
+                <span class="text-truncate">{{ discoveryNote(ch) }}</span>
+              </div>
 
               <div class="ch-folder" :title="ch.localDataFolder || ''">
                 <i class="bi bi-folder2-open"></i>
@@ -281,6 +288,14 @@
               <div class="info-metric" title="The peers that are connected to this channel right now.">
                 <span>Peers</span>
                 <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong>
+              </div>
+              <div class="info-metric" title="The peers the DHT announced for this channel - connected or not.">
+                <span>Discovered</span>
+                <strong>{{ channelInfoData.running ? discoveredCount(channelInfoData) : '—' }}</strong>
+              </div>
+              <div class="info-metric" title="The state of the DHT lookup for this channel.">
+                <span>Discovery</span>
+                <strong>{{ discoveryLabel(channelInfoData) }}</strong>
               </div>
             </div>
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -728,6 +743,63 @@ function formatUptime(minutes: number | null | undefined) {
   const h = Math.floor(m / 60);
   if (h < 24) return h + ' h ' + (m % 60) + ' min';
   return Math.floor(h / 24) + ' d ' + (h % 24) + ' h';
+}
+
+// How many peers the DHT announced for the channel. The number is a high
+// water mark - a peer that drops out does not lower it, because the
+// question it answers is whether the DHT found anybody at all.
+function discoveredCount(ch: ChannelInfo | null | undefined): number {
+  if (!ch) return 0;
+  const n = Number(ch.peersDiscovered);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// The state of the DHT lookup as a short word: idle, searching, ready,
+// failed or timeout.
+function discoveryLabel(ch: ChannelInfo | null | undefined): string {
+  if (!ch || ch.status !== 'running') return '\u2014';
+  const state = ch.discovery || 'idle';
+  if (state === 'searching') return 'searching';
+  if (state === 'ready') return 'ready';
+  if (state === 'failed') return 'failed';
+  if (state === 'timeout') return 'timeout';
+  return 'idle';
+}
+
+// A hint on the card when the channel runs but nobody was found. The text
+// is empty when there is nothing to report - a connected channel does not
+// need a line.
+function discoveryNote(ch: ChannelInfo | null | undefined): string {
+  if (!ch || ch.status !== 'running') return '';
+  const peers = Number(ch.peers) || 0;
+  const found = discoveredCount(ch);
+  const state = ch.discovery || 'idle';
+  const refreshes = Number(ch.discoveryRefreshes) || 0;
+  const error = ch.discoveryError ? String(ch.discoveryError) : '';
+  const again = refreshes > 0 ? ' The DHT lookup was repeated ' + refreshes + ' time(s).' : '';
+  if (peers > 0) {
+    if (!error && state !== 'failed') return '';
+    return 'Connected to ' + peers + ' peer(s), but the DHT lookup failed' + (error ? ': ' + error : '.') + again;
+  }
+  if (error) {
+    return 'No peers found yet - the DHT lookup failed: ' + error + again;
+  }
+  if (found > 0) {
+    return 'The DHT found ' + found + ' peer(s), but none of them is connected yet (lookup: ' + state + ').' + again;
+  }
+  if (state === 'searching') {
+    return 'No peers found yet - the DHT lookup is still running.' + again;
+  }
+  if (state === 'timeout') {
+    return 'No peers found yet - the DHT lookup did not answer in time.' + again;
+  }
+  if (state === 'failed') {
+    return 'No peers found yet - the DHT lookup failed.' + again;
+  }
+  if (state === 'idle') {
+    return 'No peers found yet - the channel is waiting for the DHT.' + again;
+  }
+  return 'No peers found yet - the DHT answered, but it found nobody yet.' + again;
 }
 
 async function createChannel() {
@@ -1442,6 +1514,29 @@ async function confirmDeleteFile(node: FileTreeNode) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The discovery line on the card. It only shows up when the channel runs
+   without peers - it is a hint, not an error. */
+.ch-discovery {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--bs-warning-text-emphasis, #ffc107);
+  background: rgba(255, 193, 7, 0.08);
+  border: 1px solid rgba(255, 193, 7, 0.25);
+}
+
+.ch-discovery i {
+  flex-shrink: 0;
+}
+
+.ch-discovery span {
+  min-width: 0;
 }
 
 .ch-folder {

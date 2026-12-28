@@ -152,6 +152,29 @@ function formatPeers(channel) {
   return String(peers);
 }
 
+// The peers that the DHT found for the channel.
+//
+// A peer that cannot be connected is dropped from the swarm after a few
+// tries - the number of the peers that the DHT announced does not shrink
+// because of that. It is the answer to the question "did the DHT find
+// anybody at all?".
+function formatDiscovered(info) {
+  if (!info || !info.running) return EMPTY_VALUE;
+  const discovered = Number(info.peersDiscovered);
+  if (!Number.isFinite(discovered)) return EMPTY_VALUE;
+  return String(discovered);
+}
+
+// The state of the DHT lookup of the channel.
+//
+// The state is about the lookup, not about the peers: a lookup that
+// answered can still have found nobody.
+function formatDiscovery(info) {
+  if (!info || !info.running) return EMPTY_VALUE;
+  const state = String(info.discovery || '').trim();
+  return state || EMPTY_VALUE;
+}
+
 // A text that is too long for its column is cut off.
 function truncateText(text, width) {
   const value = String(text === null || text === undefined ? '' : text);
@@ -287,6 +310,9 @@ function formatChannelInfo(info, filter) {
   lines.push('  size: ' + formatSize(info.size));
   lines.push('  version: ' + (info.running ? info.version : EMPTY_VALUE));
   lines.push('  peers: ' + (info.running ? info.peers : EMPTY_VALUE));
+  lines.push('  discovered: ' + formatDiscovered(info));
+  lines.push('  discovery: ' + formatDiscovery(info));
+  if (info.discoveryError) lines.push('  discovery error: ' + info.discoveryError);
   lines.push('  uptime: ' + formatUptime(info.time));
   lines.push('  local folder: ' + (info.localDataFolder || EMPTY_VALUE));
   lines.push('  storage: ' + (info.storage || EMPTY_VALUE));
@@ -916,6 +942,8 @@ module.exports = {
   formatUptime,
   formatVersion,
   formatPeers,
+  formatDiscovered,
+  formatDiscovery,
   truncateText,
   summarizeChannels,
   formatSummary,

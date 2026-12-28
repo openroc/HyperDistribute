@@ -42,6 +42,36 @@ const MAX_FILE_LIST_LIMIT = 1000;
 // several channels apart. It is optional, may be empty and is capped.
 const MAX_CHANNEL_DESCRIPTION_LENGTH = 500;
 
+// The time a start may take before it gives up on the DHT.
+//
+// A start must not hang forever: when the DHT does not answer, the channel
+// starts anyway - the peers can still show up later - and the timeout stays
+// visible in the status.
+const START_TIMEOUT = 30000;
+
+// The watchdog of a running channel without peers.
+//
+// The DHT of hyperswarm refreshes every ~10 minutes. A channel without peers
+// would wait that long before it looks for peers again - and a peer that
+// failed to connect more than three times is not retried by hyperswarm at
+// all. The watchdog forces a new DHT query instead: the rediscovery resets
+// the retry counter of the peer and puts it back into the connect queue.
+const WATCHDOG_INTERVAL = 60000;
+const WATCHDOG_MAX_INTERVAL = 600000;
+
+// The states of the DHT lookup of a channel.
+//
+//   idle      - the channel is not running (or has not asked yet)
+//   searching - the lookup is running right now
+//   ready     - the lookup answered
+//   failed    - the lookup failed (the reason is in discoveryError)
+//   timeout   - the lookup did not answer in time - it may still answer
+const DISCOVERY_IDLE = 'idle';
+const DISCOVERY_SEARCHING = 'searching';
+const DISCOVERY_READY = 'ready';
+const DISCOVERY_FAILED = 'failed';
+const DISCOVERY_TIMEOUT = 'timeout';
+
 // Folder size is measured asynchronously. The status poll runs every 5 seconds
 // and a synchronous recursive scan blocks the event loop on large folders.
 async function getFolderSize(folder) {
@@ -304,6 +334,12 @@ class ChannelService extends EventEmitter {
     this.SIZE_CACHE_TTL = 15000; // 15 seconds TTL - reduced from 5s
     this.lastStatusData = null; // For dirty-flag comparison
     this.STATUS_INTERVAL = 5000; // 5 seconds between status updates
+    // The start of a channel may not wait for the DHT forever.
+    this.START_TIMEOUT = START_TIMEOUT;
+    // The watchdog looks for the peers of a channel that has none.
+    this.WATCHDOG_INTERVAL = WATCHDOG_INTERVAL;
+    this.WATCHDOG_MAX_INTERVAL = WATCHDOG_MAX_INTERVAL;
+    this.watchdogTimer = null;
   }
 
   setLogger(logFn) {
@@ -341,6 +377,12 @@ class ChannelService extends EventEmitter {
           drive: null,
           swarm: null,
           discovery: null,
+          discoveryStatus: DISCOVERY_IDLE,
+          discoveryError: null,
+          discoveryRefreshes: 0,
+          discoveryMisses: 0,
+          discoveryLastRefresh: 0,
+          peersDiscovered: 0,
           corestore: null,
           mirror: null,
           driveWatcher: null,
@@ -355,6 +397,11 @@ class ChannelService extends EventEmitter {
     });
 
     this.statusTimer = setInterval(this._updateStatus.bind(this), this.STATUS_INTERVAL);
+
+    // The watchdog looks for peers that the DHT did not deliver yet.
+    this.watchdogTimer = setInterval(() => {
+      this._watchdogTick();
+    }, this.WATCHDOG_INTERVAL);
 
     // Auto-start channels that were previously running
     if (channelsToAutoStart.length > 0) {
@@ -374,6 +421,10 @@ class ChannelService extends EventEmitter {
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;
+    }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
     }
 
     // Mark all running channels as wasRunning before stopping
@@ -469,6 +520,11 @@ class ChannelService extends EventEmitter {
     inst.drive = null;
     inst.swarm = null;
     inst.discovery = null;
+    // A stopped channel does not look for peers any more.
+    this._setDiscoveryState(inst, DISCOVERY_IDLE);
+    inst.discoveryRefreshes = 0;
+    inst.discoveryMisses = 0;
+    inst.discoveryLastRefresh = 0;
     inst.corestore = null;
     inst.mirror = null;
     inst.driveWatcher = null;
@@ -529,10 +585,111 @@ class ChannelService extends EventEmitter {
   // every peer the DHT announced for the topic - including the ones that were
   // never connected to - so it cannot be shown as "peers that are online".
   _peerCounts(inst) {
-    if (!inst.swarm) return { peers: 0, peersDiscovered: 0 };
-    const connections = inst.swarm.connections ? inst.swarm.connections.size : 0;
-    const discovered = inst.swarm.peers ? inst.swarm.peers.size : 0;
-    return { peers: connections, peersDiscovered: discovered };
+    const connections = inst.swarm && inst.swarm.connections ? inst.swarm.connections.size : 0;
+    const known = inst.swarm && inst.swarm.peers ? inst.swarm.peers.size : 0;
+    // A peer that failed too often is dropped from the swarm. The number of
+    // the peers that the DHT announced must not shrink because of that: it
+    // is the answer to the question "did the DHT find anybody at all?".
+    if (known > (inst.peersDiscovered || 0)) inst.peersDiscovered = known;
+    return { peers: connections, peersDiscovered: inst.peersDiscovered || 0 };
+  }
+
+  // The state of the DHT lookup of a channel.
+  //
+  // The state is about the lookup, not about the peers: a lookup that
+  // answered can still have found nobody, and a lookup that is running can
+  // still find a peer. The reason of the last failure is kept next to it.
+  _setDiscoveryState(inst, status, error) {
+    if (!inst) return;
+    inst.discoveryStatus = status;
+    inst.discoveryError = error ? String(error) : null;
+  }
+
+  // Waits for a promise - but not longer than the given time.
+  //
+  // A start must not hang forever: when the DHT does not answer, the channel
+  // starts anyway and the timeout stays visible in the status. The promise
+  // that lost the race keeps running - it just must not report anything
+  // anymore.
+  async _withTimeout(promise, ms) {
+    let timer = null;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), Math.max(0, ms));
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve(promise).then((value) => ({ ok: true, value })),
+        timeout,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // The watchdog of the channels without peers.
+  //
+  // The DHT of hyperswarm refreshes every ~10 minutes. A channel without
+  // peers would wait that long before it looks for peers again - and a peer
+  // that failed to connect more than three times is not retried by
+  // hyperswarm at all. The watchdog forces a new DHT query instead: the
+  // rediscovery resets the retry counter of the peer and puts it back into
+  // the connect queue.
+  //
+  // The waits grow with every round without a peer, so a channel whose
+  // partner is really offline does not flood the DHT.
+  async _watchdogTick() {
+    try {
+      for (const [id, inst] of this.instances) {
+        if (inst.status !== CHANNEL_STATUS.RUNNING) continue;
+        if (!inst.discovery) continue;
+        const { peers } = this._peerCounts(inst);
+        if (peers > 0) {
+          inst.discoveryMisses = 0;
+          continue;
+        }
+        const misses = inst.discoveryMisses || 0;
+        const wait = Math.min(
+          this.WATCHDOG_INTERVAL * Math.pow(2, misses),
+          this.WATCHDOG_MAX_INTERVAL
+        );
+        const since = Date.now() - (inst.discoveryLastRefresh || 0);
+        if (since < wait) continue;
+        inst.discoveryMisses = misses + 1;
+        await this._refreshDiscovery(id, inst);
+      }
+    } catch (err) {
+      this.log(`Watchdog error: ${err.message}`);
+    }
+  }
+
+  // Asks the DHT again for the peers of a channel.
+  //
+  // The lookup is the only way to get a peer back that hyperswarm dropped
+  // after too many failed attempts.
+  async _refreshDiscovery(id, inst) {
+    const session = inst.discovery;
+    if (!session || typeof session.refresh !== 'function') return false;
+    inst.discoveryLastRefresh = Date.now();
+    inst.discoveryRefreshes = (inst.discoveryRefreshes || 0) + 1;
+    this._setDiscoveryState(inst, DISCOVERY_SEARCHING);
+    this.log(`Channel "${inst.name}" has no peers - asking the DHT again (${inst.discoveryRefreshes}).`);
+    try {
+      const ok = await session.refresh();
+      // The channel may have been stopped while the lookup was running.
+      if (this.instances.get(id) !== inst || inst.status !== CHANNEL_STATUS.RUNNING) return false;
+      if (ok === false) {
+        this._setDiscoveryState(inst, DISCOVERY_FAILED, 'The DHT lookup failed.');
+        this.log(`The DHT lookup of channel "${inst.name}" failed.`);
+        return false;
+      }
+      this._setDiscoveryState(inst, DISCOVERY_READY);
+      return true;
+    } catch (err) {
+      if (this.instances.get(id) !== inst) return false;
+      this._setDiscoveryState(inst, DISCOVERY_FAILED, err.message);
+      this.log(`The DHT lookup of channel "${inst.name}" failed: ${err.message}`);
+      return false;
+    }
   }
 
   // One entry of the channel list.
@@ -560,6 +717,12 @@ class ChannelService extends EventEmitter {
       version,
       peers,
       peersDiscovered,
+      // The state of the DHT lookup of the channel.
+      discovery: inst.discoveryStatus || DISCOVERY_IDLE,
+      // The reason of the last failure (null when there was none).
+      discoveryError: inst.discoveryError || null,
+      // How often the lookup was forced because the channel had no peers.
+      discoveryRefreshes: inst.discoveryRefreshes || 0,
       time,
     };
   }
@@ -900,14 +1063,46 @@ class ChannelService extends EventEmitter {
 
     const discovery = swarm.join(drive.discoveryKey, { server: true, client: true });
     inst.discovery = discovery;
-    await discovery.flushed().catch((err) => {
+    inst.peersDiscovered = 0;
+    inst.discoveryRefreshes = 0;
+    inst.discoveryMisses = 0;
+    inst.discoveryLastRefresh = Date.now();
+    this._setDiscoveryState(inst, DISCOVERY_SEARCHING);
+
+    // The DHT must not block the start forever: when it does not answer,
+    // the channel starts anyway - the peers can still show up later.
+    const deadline = Date.now() + this.START_TIMEOUT;
+    const flushed = discovery.flushed().catch((err) => {
       this.log(`discovery.flushed() error: ${err.message}`);
+      return false;
     });
+    const flushResult = await this._withTimeout(flushed, deadline - Date.now());
+    if (flushResult.ok) {
+      if (flushResult.value === true) {
+        this._setDiscoveryState(inst, DISCOVERY_READY);
+      } else {
+        this._setDiscoveryState(inst, DISCOVERY_FAILED, 'The DHT lookup did not succeed.');
+        this.log(`The DHT lookup of channel "${inst.name}" did not succeed.`);
+      }
+    } else {
+      this._setDiscoveryState(inst, DISCOVERY_TIMEOUT, `No answer from the DHT within ${this.START_TIMEOUT}ms.`);
+      this.log(`The DHT did not answer within ${this.START_TIMEOUT}ms - channel "${inst.name}" starts anyway.`);
+      // The lookup keeps running - its answer is still used later.
+      flushed.then((ok) => {
+        if (ok !== true) return;
+        if (this.instances.get(id) !== inst || inst.runToken !== token) return;
+        this._setDiscoveryState(inst, DISCOVERY_READY);
+      }, () => { });
+    }
     this._assertRunToken(id, token);
 
     const doneFindingPeers = drive.findingPeers();
     try {
-      await swarm.flush();
+      const swarmFlush = await this._withTimeout(swarm.flush(), deadline - Date.now());
+      if (!swarmFlush.ok) {
+        this.log(`swarm.flush() timed out - channel "${inst.name}" starts anyway.`);
+        try { doneFindingPeers(); } catch (_) { }
+      }
     } catch (err) {
       this.log(`swarm.flush() error: ${err.message}`);
       try { doneFindingPeers(); } catch (_) { }
@@ -980,13 +1175,52 @@ class ChannelService extends EventEmitter {
 
     const discovery = swarm.join(drive.discoveryKey, { server: false, client: true });
     inst.discovery = discovery;
-    await discovery.flushed().catch((err) => {
+    inst.peersDiscovered = 0;
+    inst.discoveryRefreshes = 0;
+    inst.discoveryMisses = 0;
+    inst.discoveryLastRefresh = Date.now();
+    this._setDiscoveryState(inst, DISCOVERY_SEARCHING);
+
+    // The DHT must not block the start forever: when it does not answer,
+    // the channel starts anyway - the peers can still show up later.
+    const deadline = Date.now() + this.START_TIMEOUT;
+    const flushed = discovery.flushed().catch((err) => {
       this.log(`discovery.flushed() error: ${err.message}`);
+      return false;
     });
+    const flushResult = await this._withTimeout(flushed, deadline - Date.now());
+    if (flushResult.ok) {
+      if (flushResult.value === true) {
+        this._setDiscoveryState(inst, DISCOVERY_READY);
+      } else {
+        this._setDiscoveryState(inst, DISCOVERY_FAILED, 'The DHT lookup did not succeed.');
+        this.log(`The DHT lookup of channel "${inst.name}" did not succeed.`);
+      }
+    } else {
+      this._setDiscoveryState(inst, DISCOVERY_TIMEOUT, `No answer from the DHT within ${this.START_TIMEOUT}ms.`);
+      this.log(`The DHT did not answer within ${this.START_TIMEOUT}ms - channel "${inst.name}" starts anyway.`);
+      // The lookup keeps running - its answer is still used later.
+      flushed.then((ok) => {
+        if (ok !== true) return;
+        if (this.instances.get(id) !== inst || inst.runToken !== token) return;
+        this._setDiscoveryState(inst, DISCOVERY_READY);
+      }, () => { });
+    }
     this._assertRunToken(id, token);
 
     const doneFindingPeers = drive.findingPeers();
-    await swarm.flush().then(doneFindingPeers, doneFindingPeers);
+    try {
+      const swarmFlush = await this._withTimeout(swarm.flush(), deadline - Date.now());
+      if (!swarmFlush.ok) {
+        this.log(`swarm.flush() timed out - channel "${inst.name}" starts anyway.`);
+      }
+    } catch (err) {
+      this.log(`swarm.flush() error: ${err.message}`);
+    } finally {
+      // The peers that are looked for are released - also when the flush
+      // timed out: the drive must not wait for peers forever.
+      try { doneFindingPeers(); } catch (_) { }
+    }
     this._assertRunToken(id, token);
 
     ensureDir(localDataFolder);
@@ -1074,6 +1308,12 @@ class ChannelService extends EventEmitter {
         drive: null,
         swarm: null,
         discovery: null,
+        discoveryStatus: DISCOVERY_IDLE,
+        discoveryError: null,
+        discoveryRefreshes: 0,
+        discoveryMisses: 0,
+        discoveryLastRefresh: 0,
+        peersDiscovered: 0,
         corestore: null,
         mirror: null,
         driveWatcher: null,
@@ -1641,6 +1881,12 @@ class ChannelService extends EventEmitter {
       // The peers the DHT announced for the channel - more than the connected
       // ones, because a peer can be known without being connected.
       peersDiscovered,
+      // The state of the DHT lookup of the channel.
+      discovery: inst.discoveryStatus || DISCOVERY_IDLE,
+      // The reason of the last failure (null when there was none).
+      discoveryError: inst.discoveryError || null,
+      // How often the lookup was forced because the channel had no peers.
+      discoveryRefreshes: inst.discoveryRefreshes || 0,
       files: listing.files,
       fileCount: listing.total,
       fileCountTruncated: listing.truncated,

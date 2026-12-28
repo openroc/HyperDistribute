@@ -267,6 +267,22 @@ grid any more; `_layout()` recomputes them on startup and on every `resize`):
 A channel that is not running shows `—` for its version and its peers; a running
 channel without peers shows `0` — the same wording as the desktop application.
 
+**Visibility of the discovery**: the `Peers` column keeps its meaning (the peers that
+are **connected** right now). Three more values travel with the status snapshot:
+
+| Field | Meaning |
+|-------|---------|
+| `peersDiscovered` | The peers the DHT announced so far (a **high water mark** — it does not shrink when a peer is garbage collected): the answer to "did the DHT find anybody at all?" |
+| `discovery` | The state of the DHT lookup: `idle` / `searching` / `ready` / `failed` / `timeout` |
+| `discoveryError` | The reason of the last failure (`null` when there was none) |
+| `discoveryRefreshes` | How often the lookup was forced because the channel had no peers |
+
+The TUI report of a channel (`info`) adds `discovered:` and `discovery:` after the
+`peers:` line (and `discovery error:` when there was a failure) — **the table itself is
+not touched at all**. The desktop application shows a hint on the channel card (only
+when the channel runs without peers) and adds the metrics `Discovered` and `Discovery`
+to the info dialog.
+
 Every formatting helper is a pure function and is exported on its own
 (`formatSize` / `formatUptime` / `buildChannelRows` / `formatChannelInfo` /
 `formatRuntimeInfo` / `fitTableLayout`), so they can be checked without a terminal.
@@ -409,6 +425,25 @@ status = running, wasRunning = true
 LocalDrive(localDataFolder) + chokidar.watch(ignoreInitial)
   → 300 ms debounce → _syncWriter(id); one full pass at startup
 ```
+
+**Start timeout (30 s) and the watchdog for channels without peers**:
+
+- **Start timeout**: `discovery.flushed()` and `swarm.flush()` share one deadline
+  (`START_TIMEOUT = 30000`). A DHT that does not answer no longer blocks the start
+  forever — after the timeout the channel **is set to `running` anyway**, the lookup
+  state becomes `timeout` and the reason is written to `discoveryError`. A late
+  answer still updates the state, but it checks the `runToken` first: a run that was
+  stopped, or that was replaced by a newer one, cannot overwrite the newer state.
+- **Watchdog**: the DHT of hyperswarm refreshes roughly every 10 minutes, and a peer
+  that failed to connect three times is **not retried any more** (`retry-timer`
+  returns `null` when `attempts > 3`, and the peer is garbage collected out of
+  `swarm.peers` afterwards). A channel that joined and stays at 0 peers therefore
+  never recovers on its own. Every 60 seconds `ChannelService` walks the channels
+  that are **running without a connection** and calls `session.refresh()` to force a
+  new DHT query: a peer that is found again enters the connect queue as a new
+  `PeerInfo` (the attempt counter starts at zero), which lifts the "no retry any
+  more" limit. The wait grows from 60 s to 10 min, so a channel whose partner is
+  really offline does not hammer the DHT.
 
 ### 5.3 Synchronization engine
 
@@ -793,6 +828,7 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | The mouse wheel did nothing in the TUI log panel (`contrib.log` is a list with `interactive: false`, so the wheel handling that blessed ships returns early through `select()`) → listen to `element wheelup` / `element wheeldown` ourselves and use `scrollTo()` to set `childBase` exactly, three lines per notch, and a new line no longer steals the view of a user who scrolled up |
 | Extra | — | The channels that did not fit into the TUI table were cut off (`contrib.table` holds a list with `interactive: false` as well, so the wheel handling that blessed ships does nothing) → listen to the wheel on the screen, find the panel by the position of the mouse, keep the window of the view in `_tableOffset`, three rows per notch, and show the range of the visible channels in the border title |
 | Extra | — | The CLI grew `--daemon`: a resident mode without a screen that restores the channels of the saved state (`wasRunning`), writes a log with a time stamp (the status summary only when it changes) and stops gracefully on SIGINT/SIGTERM with the exit code 0; it cannot be combined with `--screen` |
+| Extra | — | A channel that joined on another machine and stayed at 0 peers was neither visible nor self-healing → the state of the discovery is exposed (`peersDiscovered` / `discovery`, in the TUI report and on the desktop card and info dialog), a watchdog forces a new DHT query for a channel without peers (60 s → 10 min backoff) and the start is protected by a timeout (30 s — the channel runs anyway and the state becomes `timeout`) |
 
 ---
 

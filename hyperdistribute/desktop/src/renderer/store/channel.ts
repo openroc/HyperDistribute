@@ -45,6 +45,13 @@ export interface ChannelInfo {
   // The peers the DHT announced for the channel - more than the connected
   // ones, because a peer can be known without being connected.
   peersDiscovered?: number;
+  // The state of the DHT lookup for the channel: idle, searching, ready,
+  // failed or timeout.
+  discovery?: string;
+  // The reason of the last failed lookup (null when there was none).
+  discoveryError?: string | null;
+  // How often the lookup was forced because the channel had no peers.
+  discoveryRefreshes?: number;
   time: number;
   files?: ChannelFile[];
   // Total number of files in the local folder (may be larger than files.length).

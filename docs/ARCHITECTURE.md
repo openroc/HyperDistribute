@@ -217,6 +217,17 @@ blessed 自带的滚轮处理（走 `select()`，在 `!interactive` 时直接 re
 
 未运行的频道，其 Ver / Peers 显示 `—`；运行中但没有 peer 时显示 `0` —— 与桌面端口径一致。
 
+**发现状态可见性**：`Peers` 那一列的口径不变（只表示**当前已连接**的 peer 数）。另外三个量随状态快照一起下发：
+
+| 字段 | 含义 |
+|------|------|
+| `peersDiscovered` | DHT 至今宣布过的 peer 数（**高水位**：peer 被 GC 掉也不缩水）—— 回答「DHT 到底有没有找到人」 |
+| `discovery` | DHT 查询状态：`idle` / `searching` / `ready` / `failed` / `timeout` |
+| `discoveryError` | 最近一次失败的原因（没有则为 `null`） |
+| `discoveryRefreshes` | 因为 0 peer 而被强制重查 DHT 的次数 |
+
+TUI 的 `info` 面板在 `peers:` 之后多出 `discovered:` / `discovery:` 两行（有错误时再加 `discovery error:`），**表格一列没动**；桌面端在频道卡片上加一行提示（只在运行中却没人时出现），详情弹窗里加 `Discovered` / `Discovery` 两个指标。
+
 格式化逻辑都是纯函数并单独导出（`formatSize` / `formatUptime` / `buildChannelRows` / `formatChannelInfo` / `formatRuntimeInfo` / `fitTableLayout` 等），因此可以在没有终端的环境里测试。
 
 ### 4.5 `desktop/src/electron/main/electron.js` — Electron 主进程
@@ -318,6 +329,11 @@ await discovery.flushed() → drive.findingPeers() → await swarm.flush()
       → 任何变更 → 300ms 防抖 → _syncWriter(id)
     立即执行一次 _syncWriter(id) 处理存量文件
 ```
+
+**启动超时（30s）与 0 peer 看门狗**：
+
+- **启动超时**：`discovery.flushed()` 与 `swarm.flush()` 共用同一个截止时间（`START_TIMEOUT = 30000`）。DHT 不应答时不再无限等待 —— 超时后频道**照样置为 `running`**，查询状态记为 `timeout`，原因写进 `discoveryError`。迟到的应答仍会更新状态，但会先校验 `runToken`：被停止、或已被新一轮启动取代的旧运行不会覆盖新状态。
+- **看门狗**：hyperswarm 的 DHT 周期约 10 分钟，而且某个 peer 连挂 3 次之后**不再重试**（`retry-timer` 在 `attempts > 3` 时直接返回 `null`，该 peer 随后还会被 GC 出 `swarm.peers`）。于是「join 之后长期 Peers 0」自己不会恢复。`ChannelService` 每 60 秒扫一遍**运行中且 0 连接**的频道，主动调用 `session.refresh()` 强制一次 DHT 重查：重新发现的 peer 会以新的 `PeerInfo`（attempts 归零）重新入队拨号，从而绕开「不再重试」的限制。等待时间按 60s → 10min 指数退避，合作伙伴真的离线时不会反复打 DHT。
 
 ### 5.3 同步引擎
 
@@ -691,6 +707,7 @@ start <id>
 | 额外 | — | TUI 日志面板鼠标滚轮无效（`contrib.log` 是 `interactive: false` 的 List，blessed 自带滚轮走 `select()` 直接 return）→ 自己监听 `element wheelup` / `element wheeldown` 并用 `scrollTo()` 精确设置 `childBase`，每格 3 行，用户上滚后新日志不再抢走视图 |
 | 额外 | — | TUI 频道表格超出面板高度的行被直接截断（`contrib.table` 内层同样是 `interactive: false` 的 List，blessed 自带滚轮无效）→ 屏幕级监听滚轮、按鼠标位置判定面板，`_tableOffset` 维护视图窗口，每格 3 行，边框标题显示可见的频道范围 |
 | 额外 | — | CLI 新增 `--daemon`：**无屏常驻模式**，按配置里的 `wasRunning` 恢复频道并持续运行，日志带时间戳、状态摘要只在变化时写，收到 SIGINT/SIGTERM 优雅停机（退出码 0），与 `--screen` 互斥 |
+| 额外 | — | 跨机器「join 后长期 Peers 0」既看不见也不会自愈 → 暴露 `peersDiscovered` / `discovery` 状态（TUI `info` 面板 + 桌面端卡片与详情弹窗）+ 0 peer 看门狗（强制 DHT 重查，60s→10min 退避）+ 启动超时（30s，超时也置 running 并记 `timeout`） |
 
 ---
 
