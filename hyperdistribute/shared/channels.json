@@ -15,6 +15,7 @@
     "CHANNEL_OPEN_FOLDER": "channel:openFolder",
     "CHANNEL_RESTORE": "channel:restore",
     "CHANNEL_SET_DESCRIPTION": "channel:setDescription",
+    "CHANNEL_SET_NAME": "channel:setName",
     "PEER_CONNECTED": "peer:connected",
     "APP_QUIT": "app:quit",
     "APP_VERSION": "app:version",

@@ -58,6 +58,10 @@ export const api = {
     // channels apart. An empty description clears it.
     setDescription: (id: string, description: string) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_SET_DESCRIPTION, { id, description }),
+    // Sets the name of a channel. The name is only a label - the id, the
+    // storage and the local folder of the channel stay the same.
+    setName: (id: string, name: string) =>
+      window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_SET_NAME, { id, name }),
     leave: (id: string, deleteLocalData = false) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_LEAVE, { id, deleteLocalData }),
     delete: (id: string) =>

@@ -814,7 +814,7 @@ class ChannelService extends EventEmitter {
     }
 
     if (!localDataFolder) {
-      localDataFolder = join(this.dataPath, channelName);
+      localDataFolder = this._pickDefaultLocalDataFolder(channelName);
     } else {
       // Sanitize user-provided localDataFolder
       if (!require('path').isAbsolute(localDataFolder)) {
@@ -1841,6 +1841,124 @@ class ChannelService extends EventEmitter {
       return { ok: false, error: 'The description could not be saved to the configuration.' };
     }
     return { ok: true, description: value };
+  }
+
+  // Sets (or changes) the name of a channel.
+  //
+  // The name is only a label. The identity of a channel is its key, and the
+  // storage and the local folder keep the paths they were created with - a
+  // rename moves no data. The name is stored in the configuration, so it
+  // survives a restart of the application.
+  //
+  // Two channels may not carry the same name: the name is what tells them
+  // apart. The comparison ignores the case, because on Windows the two names
+  // would be the same folder.
+  setChannelName(id, name) {
+    const inst = this.instances.get(id);
+    if (!inst) return { ok: false, error: 'Channel not found' };
+    const channelName = typeof name === 'string' ? name.trim() : '';
+    // The name of a channel may become a folder name below the data
+    // directory - it must not be able to point somewhere else.
+    const nameError = validateChannelName(channelName);
+    if (nameError) {
+      this.log(`setChannelName rejected: ${nameError}`);
+      return { ok: false, error: nameError };
+    }
+    // The same name again: there is nothing to write. This is checked before
+    // the search for a duplicate, because another channel may carry a name
+    // that only differs in the case ("Foo" and "foo") - the channel itself
+    // keeps its own name in any case.
+    if (channelName === inst.name) {
+      return { ok: true, name: channelName };
+    }
+    const duplicateId = this._findChannelByName(channelName, id);
+    if (duplicateId) {
+      const error = `The name "${channelName}" is already used by the channel ${duplicateId}.`;
+      this.log(`setChannelName rejected: ${error}`);
+      return { ok: false, error };
+    }
+    const applied = this._applyName(id, channelName);
+    if (!applied.ok) return applied;
+    this.log(`The channel ${id} is now called "${channelName}".`);
+    this.emit('status', this._getStatusSnapshot());
+    return { ok: true, name: channelName };
+  }
+
+  // The channel that already carries a name. The channel that is renamed is
+  // left out - it may keep its own name.
+  _findChannelByName(name, excludeId) {
+    const wanted = String(name || '').toLowerCase();
+    for (const [id, inst] of this.instances) {
+      if (id === excludeId) continue;
+      if (String(inst.name || '').toLowerCase() === wanted) return id;
+    }
+    // A channel that is in the configuration but not (yet) in the instances
+    // still owns its name.
+    for (const [id, info] of Object.entries(this.cfg.channels || {})) {
+      if (id === excludeId) continue;
+      if (this.instances.has(id)) continue;
+      if (String(info.name || '').toLowerCase() === wanted) return id;
+    }
+    return null;
+  }
+
+  // Writes the name into the instance and into the configuration.
+  //
+  // The configuration is the durable place: a renamed channel keeps its name
+  // after a restart of the application. When the file cannot be written the
+  // failure is reported - the user must not be told that the name was saved
+  // when it was not.
+  _applyName(id, value) {
+    const inst = this.instances.get(id);
+    if (!inst) return { ok: false, error: 'Channel not found' };
+    const channelConfig = this.cfg.channels[id];
+    if (!channelConfig) {
+      return { ok: false, error: 'Channel not found' };
+    }
+    // The old values are kept: when the file cannot be written the channel
+    // goes back to the name that is really on the disk.
+    const previousInstanceValue = inst.name;
+    const previousConfigValue = channelConfig.name;
+    inst.name = value;
+    channelConfig.name = value;
+    if (saveConfig(this.cfg) === false) {
+      inst.name = previousInstanceValue;
+      channelConfig.name = previousConfigValue;
+      return { ok: false, error: 'The name could not be saved to the configuration.' };
+    }
+    return { ok: true, name: value };
+  }
+
+  // The default local folder of a new channel: `dataPath/<name>`.
+  //
+  // A rename moves no data - the folder of the renamed channel keeps its
+  // old name. A later channel that is created with that old name would
+  // therefore share the folder with the renamed channel, and both would
+  // write into the same directory on disk. When the folder is already used
+  // by another channel, `dataPath/<name>-2`, `-3`, ... are used instead.
+  //
+  // Only the folders that are registered for a channel count as used. A
+  // folder that is left over on disk is not: creating a channel with the
+  // name of a removed channel keeps using its folder, as before.
+  //
+  // The paths are compared case-insensitively, because on Windows the two
+  // spellings are the same directory.
+  _pickDefaultLocalDataFolder(channelName) {
+    const used = new Set();
+    const remember = (folder) => {
+      if (!folder || typeof folder !== 'string') return;
+      used.add(resolve(folder).toLowerCase());
+    };
+    for (const inst of this.instances.values()) remember(inst.localDataFolder);
+    for (const info of Object.values(this.cfg.channels || {})) remember(info.localDataFolder);
+    const base = join(this.dataPath, channelName);
+    let candidate = base;
+    let counter = 1;
+    while (used.has(resolve(candidate).toLowerCase())) {
+      counter += 1;
+      candidate = `${base}-${counter}`;
+    }
+    return candidate;
   }
 
   // Full information about one channel for the "Channel Info" dialog.

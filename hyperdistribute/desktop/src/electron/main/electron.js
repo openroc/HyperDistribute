@@ -380,6 +380,24 @@ async function setupIpcHandlers() {
       return channelService.getStatusSnapshot();
     });
 
+    // Sets the name of a channel. The name is only a label: the id of the
+    // channel, its storage and its local folder do not change. The backend
+    // knows the rules for a name (no path characters, no reserved device
+    // names, no second channel with the same name) - it reports why a name
+    // was refused.
+    handle(IPC_CHANNELS.CHANNEL_SET_NAME, async (event, { id, name }) => {
+      const validationError = validateChannelPayload({ id }, ['id']);
+      if (validationError) throw new Error(validationError);
+      if (typeof name !== 'string' || !name.trim()) {
+        throw new Error('The name must not be empty');
+      }
+      const result = channelService.setChannelName(id, name);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not set the name of "${id}"`);
+      }
+      return channelService.getStatusSnapshot();
+    });
+
     handle(IPC_CHANNELS.CHANNEL_CLEAR, async (event, { id, clearType }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);

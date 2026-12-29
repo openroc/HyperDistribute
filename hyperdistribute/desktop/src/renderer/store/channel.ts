@@ -122,6 +122,16 @@ export const useChannelStore = defineStore('channel', () => {
     return result;
   }
 
+  // Sets the name of a channel. The name is only a label - the id, the
+  // storage and the local folder of the channel stay the same.
+  async function setChannelName(id: string, name: string) {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_SET_NAME, { id, name });
+    channels.value = result as ChannelInfo[];
+    return result;
+  }
+
   // Leaves a reader channel. The channel is removed from this machine; the
   // local copy of the content is only deleted when the user asks for it.
   async function leaveChannel(id: string, deleteLocalData = false) {
@@ -208,6 +218,7 @@ export const useChannelStore = defineStore('channel', () => {
     createChannel,
     joinChannel,
     setChannelDescription,
+    setChannelName,
     leaveChannel,
     deleteChannel,
     startChannel,

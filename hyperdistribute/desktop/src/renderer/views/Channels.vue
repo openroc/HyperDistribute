@@ -65,8 +65,11 @@
                 <div class="ch-logo"><i class="bi bi-hdd-network"></i></div>
                 <div class="ch-head-text min-w-0">
                   <div class="d-flex align-items-center gap-2 min-w-0">
-                    <h3 class="ch-name text-truncate" :title="ch.name">{{ ch.name }}</h3>
+                    <h3 class="ch-name text-truncate min-w-0" :title="ch.name">{{ ch.name }}</h3>
                     <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ ch.role }}</span>
+                    <button class="btn btn-sm ch-rename" title="Rename channel" @click="openRenameEditor(ch)">
+                      <i class="bi bi-pencil"></i>
+                    </button>
                   </div>
                   <div class="ch-id-row">
                     <code class="ch-id" :title="ch.id">{{ ch.id }}</code>
@@ -246,6 +249,44 @@
             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
             <button type="button" class="btn btn-primary" :disabled="savingDescription" @click="saveDescription">
               <span v-if="savingDescription" class="spinner-border spinner-border-sm me-1"></span>Save
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rename editor. The name is only a label - the id of the channel, its
+         storage and its local folder stay the same. -->
+
+    <div class="modal fade" id="renameModal" tabindex="-1" data-bs-theme="dark">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">Rename Channel</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <p class="text-muted small mb-2">
+              Channel: <strong>{{ renameTarget ? renameTarget.name : '' }}</strong>
+            </p>
+            <label class="form-label" for="renameInput">New name</label>
+            <input
+              id="renameInput"
+              v-model="renameText"
+              type="text"
+              class="form-control"
+              maxlength="64"
+              placeholder="The new name of this channel"
+              @keyup.enter="saveName"
+            />
+            <div class="form-text">
+              The name is only a label. The channel ID, its storage and its local folder do not change.
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary" :disabled="savingName" @click="saveName">
+              <span v-if="savingName" class="spinner-border spinner-border-sm me-1"></span>Save
             </button>
           </div>
         </div>
@@ -486,6 +527,10 @@ const MAX_DESCRIPTION_LENGTH = 500;
 const descriptionTarget = ref<ChannelInfo | null>(null);
 const descriptionText = ref('');
 const savingDescription = ref(false);
+// The channel whose name is changed and the text of the editor.
+const renameTarget = ref<ChannelInfo | null>(null);
+const renameText = ref('');
+const savingName = ref(false);
 const channelInfoData = ref<ChannelInfo | null>(null);
 const infoLoading = ref(false);
 // True while the restore from the channel drive is running.
@@ -521,6 +566,9 @@ let infoRefreshTimer: number | null = null;
 // The editor of the description is a dialog of the template - it is opened
 // and closed through the bootstrap instance.
 let descModal: Modal | null = null;
+// The editor of the name is a dialog of the template - it is opened and
+// closed through the bootstrap instance.
+let renameModal: Modal | null = null;
 
 onMounted(() => {
   store.fetchChannels();
@@ -844,6 +892,34 @@ async function joinChannel() {
   }
 }
 
+// Opens a dialog that may still be closing.
+//
+// A dialog that is closed runs an animation for a moment. A "show" during
+// that animation is dropped by the dialog library - the dialog stays closed
+// and the click looks like it did nothing. The dialog is opened as soon as it
+// is really closed. If the closing never finishes, it is opened anyway after
+// a moment - a dialog that can never be opened is worse than a slow one.
+let pendingModalOpen = 0;
+function showModalWhenReady(modal: Modal, modalEl: HTMLElement) {
+  const isOpen = modalEl.classList.contains('show');
+  const isVisible = modalEl.style.display !== 'none'
+    && getComputedStyle(modalEl).display !== 'none';
+  if (isVisible && !isOpen) {
+    pendingModalOpen += 1;
+    const token = pendingModalOpen;
+    let opened = false;
+    const openNow = () => {
+      if (opened || token !== pendingModalOpen) return;
+      opened = true;
+      modal.show();
+    };
+    modalEl.addEventListener('hidden.bs.modal', openNow, { once: true });
+    window.setTimeout(openNow, 600);
+    return;
+  }
+  modal.show();
+}
+
 // Opens the editor for the description of a channel. Both roles use it - a
 // writer publishes content and a reader only receives it, but both need a
 // note that tells several channels apart.
@@ -853,7 +929,7 @@ function openDescriptionEditor(ch: ChannelInfo) {
   const modalEl = document.getElementById('descModal');
   if (!modalEl) return;
   if (!descModal) descModal = new Modal(modalEl);
-  descModal.show();
+  showModalWhenReady(descModal, modalEl);
 }
 
 // Writes the description of the edited channel. An empty text clears it.
@@ -886,6 +962,41 @@ async function clearDescription() {
     showToast('Failed to clear the description: ' + errorText(err), true);
   } finally {
     savingDescription.value = false;
+  }
+}
+
+// Opens the editor for the name of a channel. The name is only a label: the
+// id of the channel, its storage and its local folder stay the same.
+function openRenameEditor(ch: ChannelInfo) {
+  renameTarget.value = ch;
+  renameText.value = ch.name || '';
+  const modalEl = document.getElementById('renameModal');
+  if (!modalEl) return;
+  if (!renameModal) renameModal = new Modal(modalEl);
+  showModalWhenReady(renameModal, modalEl);
+}
+
+// Writes the new name of the edited channel.
+async function saveName() {
+  // The button is disabled while saving, but the key can be pressed again:
+  // a second submit must not start a second rename.
+  if (savingName.value) return;
+  const target = renameTarget.value;
+  if (!target) return;
+  const name = renameText.value.trim();
+  if (!name) {
+    showToast('The name must not be empty', true);
+    return;
+  }
+  savingName.value = true;
+  try {
+    await store.setChannelName(target.id, name);
+    showToast('Channel renamed');
+    renameModal?.hide();
+  } catch (err) {
+    showToast('Failed to rename the channel: ' + errorText(err), true);
+  } finally {
+    savingName.value = false;
   }
 }
 
@@ -1437,6 +1548,20 @@ async function confirmDeleteFile(node: FileTreeNode) {
 
 .ch-copy:hover,
 .ch-copy:focus {
+  color: #fff;
+}
+
+.ch-rename {
+  flex-shrink: 0;
+  padding: 0 0.25rem;
+  line-height: 1;
+  color: var(--bs-secondary-color);
+  border: none;
+  background: transparent;
+}
+
+.ch-rename:hover,
+.ch-rename:focus {
   color: #fff;
 }
 

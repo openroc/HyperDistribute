@@ -141,6 +141,7 @@ const COMMAND_HELP = [
   '  list                                     list the channels',
   '  info <id> [--filter <text>]              show everything about a channel',
   '  set-desc <id> [text]                     set the description of a channel',
+  '  set-name <id> <name>                     set the name of a channel',
   '  restore <id>                             restore the local copy from the drive',
   '  add-file <id> <path>                     add a file to the channel',
   '  delete-file <id> <path>                  delete a file of the local folder',
@@ -607,6 +608,29 @@ async function runTuiCommand(channelService, parts, ask) {
         log(result.description
           ? `The description of "${id}" is now: ${result.description}`
           : `The description of "${id}" was removed.`);
+      }
+      break;
+    }
+    case 'set-name': {
+      const wanted = positional[0];
+      if (!wanted) {
+        log('Usage: set-name <id> <name>');
+        break;
+      }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
+      // A name may contain spaces - the rest of the line is the name.
+      const name = positional.slice(1).join(' ');
+      if (!name.trim()) {
+        log('Usage: set-name <id> <name>');
+        break;
+      }
+      const result = channelService.setChannelName(id, name);
+      if (!result || result.ok !== true) {
+        log(result && result.error ? result.error : `Could not set the name of "${id}".`);
+      } else {
+        log(`The name of "${id}" is now: ${result.name}`);
       }
       break;
     }
