@@ -100,10 +100,13 @@ jobs:
   # ---------------------------------------------------------------------------
   # macOS packages: one DMG per CPU architecture.
   #
-  # Each architecture is built on a runner of that architecture, so the package
-  # is produced natively and no cross-compilation is involved. The job is
-  # tolerated on failure: an unfinished macOS build must not block the
-  # Windows release.
+  # Both architectures are packaged on the Intel runner: the Apple Silicon
+  # runner pool is small and jobs often sit in the queue for a long time (they
+  # have even been cancelled while queued). electron-builder downloads the
+  # Electron build and the prebuilt native modules of the target architecture,
+  # so the package itself is architecture specific even though it is produced
+  # on an Intel host. The job is tolerated on failure: an unfinished macOS
+  # build must not block the Windows release.
   # ---------------------------------------------------------------------------
   build-macos:
     name: Build macOS package (${{ matrix.arch }})
@@ -111,10 +114,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            arch: arm64
           - os: macos-15-intel
             arch: x64
+          - os: macos-15-intel
+            arch: arm64
     runs-on: ${{ matrix.os }}
     continue-on-error: true
     env:
@@ -159,22 +162,31 @@ jobs:
       - name: Build desktop package
         working-directory: hyperdistribute/desktop
         shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          # prebuild vendors the backend into desktop/vendor and generates the
-          # application icons (including build/icon.icns) before vite and
-          # electron-builder run.
-          npm run build
+          # Same chain as `npm run build`, but with an explicit target
+          # architecture: prebuild vendors the backend and generates the
+          # application icons (including build/icon.icns), vite builds the
+          # renderer, electron-builder packages the app for that architecture.
+          npm run prepare:backend
+          npm run generate:icons
+          npm run build:electron
+          npx electron-builder --mac "--$TARGET_ARCH" \
+            "--config.directories.output=dist_release_$TARGET_ARCH"
 
       - name: Collect release assets
         shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
           # Only the DMG in the top level of the output directory is a release
-          # asset. The mac-arm64 / mac directories below it hold the unpacked
+          # asset. The mac / mac-arm64 directories below it hold the unpacked
           # application and are not published.
-          find hyperdistribute/desktop/dist_release -maxdepth 1 -name '*.dmg' \
+          find "hyperdistribute/desktop/dist_release_$TARGET_ARCH" -maxdepth 1 -name '*.dmg' \
             -exec cp {} release-assets/ \;
           ls -l release-assets
           if [ -z "$(ls -A release-assets)" ]; then

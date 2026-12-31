@@ -39,7 +39,7 @@
 - 新增 `.github/workflows/release.yml`：推送 `v*` 标签即在 CI 上构建产物并创建 GitHub Release、附带构建产物。
 - 工作流拆成三个 job：
   - `build-windows`（windows-latest）：NSIS 安装包 + 免安装 zip；
-  - `build-macos`（`macos-latest` / `macos-15-intel`）：按 CPU 架构各构建一个 DMG（arm64 / x64）。每个架构都在同架构的 runner 上原生构建，不做交叉编译；该 job 允许失败，不会阻塞 Windows 发布；
+  - `build-macos`（`macos-15-intel`）：按 CPU 架构各构建一个 DMG（arm64 / x64）。electron-builder 会下载目标架构的 Electron 与原生模块预编译包，因此两个架构都由同一台 Intel runner 产出（Apple Silicon runner 供给紧张，排队中的任务会被取消）；该 job 允许失败，不会阻塞 Windows 发布；
   - `release`（ubuntu-latest）：汇总各平台产物创建 Release，发布说明取自 `docs/RELEASE_NOTES_<tag>.md`，缺失时自动生成提交记录。
 - 发布前会删除同名 Release 再重建，保证附件与本次构建完全一致。
 - macOS 产物文件名带架构后缀（`HyperDistribute-<version>-arm64.dmg` / `-x64.dmg`），避免两个架构互相覆盖。
