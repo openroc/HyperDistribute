@@ -1,0 +1,104 @@
+name: Release
+
+# Publishes a GitHub Release for a version tag:
+#   - a tag push (v*) builds the Windows package and publishes the release
+#   - a manual run publishes an already existing tag (for example when the tag
+#     was pushed before the workflow was added to the repository)
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish (must already exist on the remote)'
+        required: false
+        default: 'v1.0.3'
+
+# The release is written with the workflow's own token.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    env:
+      # No code signing certificate is available: electron-builder must not
+      # search the machine for one, otherwise the build fails on the runner.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The release notes and the tag have to be reachable from the clone.
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: hyperdistribute/package-lock.json
+
+      - name: Install dependencies
+        working-directory: hyperdistribute
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # npm does not run install scripts by default. The Electron binary is
+          # downloaded by a postinstall script, so without it electron-builder
+          # has nothing to package.
+          npm ci --ignore-scripts
+          foreach ($script in @(
+            'node_modules/electron/install.js',
+            'node_modules/esbuild/install.js',
+            'node_modules/vue-demi/scripts/postinstall.js'
+          )) {
+            if (Test-Path $script) {
+              Write-Output "== $script"
+              node $script
+            } else {
+              Write-Output "== $script not installed, skipped"
+            }
+          }
+
+      - name: Build desktop package
+        working-directory: hyperdistribute/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # prebuild vendors the backend into desktop/vendor and generates the
+          # application icons before vite and electron-builder run.
+          npm run build
+
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Get-ChildItem 'hyperdistribute/desktop/dist_release' -Recurse -File |
+            Where-Object { ($_.Extension -eq '.exe' -or $_.Extension -eq '.zip') -and $_.Extension -ne '.blockmap' } |
+            Copy-Item -Destination 'release-assets' -Force
+          Get-ChildItem 'release-assets' | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { $env:GITHUB_REF_NAME }
+          Write-Output "Publishing $tag"
+          $assets = Get-ChildItem 'release-assets' -File | ForEach-Object { $_.FullName }
+          if ($assets.Count -eq 0) { throw 'no release assets found' }
+          $ghArgs = @('release', 'create', $tag) + $assets +
+            @('--title', "HyperDistribute $tag", '--verify-tag')
+          $notes = "docs/RELEASE_NOTES_$tag.md"
+          if (Test-Path $notes) {
+            $ghArgs += @('--notes-file', $notes)
+          } else {
+            $ghArgs += '--generate-notes'
+          }
+          gh @ghArgs
