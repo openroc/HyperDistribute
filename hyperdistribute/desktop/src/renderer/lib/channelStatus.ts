@@ -34,8 +34,8 @@ export function statusClass(status: string): string {
   const map: Record<string, string> = {
     running: 'bg-success',
     stopped: 'bg-secondary',
-    starting: 'bg-warning text-dark',
-    stopping: 'bg-warning text-dark',
+    starting: 'bg-warning',
+    stopping: 'bg-warning',
   };
   return map[status] || 'bg-secondary';
 }

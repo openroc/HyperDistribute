@@ -1,0 +1,344 @@
+/* desktop/src/renderer/styles/theme.css
+ *
+ * The colors of the interface.
+ *
+ * The app used to mix the colors of Bootstrap with its own ones, so a single
+ * screen showed blue, teal, green, amber, yellow and red side by side. This
+ * file collects every color of the interface in one place and reduces them to
+ * a small set:
+ *
+ *   - one neutral gray scale for surfaces, borders and text
+ *   - one accent color (a calm blue) for the things that lead somewhere:
+ *     the primary button, the current entry of the navigation, the logo
+ *   - three muted semantic colors: green (running), amber (attention),
+ *     red (error)
+ *
+ * Everything that is only a label, a counter or a badge uses the gray scale,
+ * so the colors that are left actually mean something.
+ *
+ * The file is imported after the Bootstrap stylesheet (see main.ts), so the
+ * rules below win over the Bootstrap rules of the same specificity.
+ */
+
+:root,
+[data-bs-theme='dark'] {
+  /* --- the palette ------------------------------------------------------ */
+  --hd-bg: #14161a;
+  --hd-surface: #1a1d22;
+  --hd-surface-2: #21252b;
+  --hd-border: rgba(255, 255, 255, 0.09);
+  --hd-border-strong: rgba(255, 255, 255, 0.16);
+  --hd-text: #e6e8eb;
+  --hd-text-dim: #9aa1a9;
+
+  --hd-accent: #5b9bf5;
+  --hd-accent-strong: #7db0f7;
+  --hd-accent-soft: rgba(91, 155, 245, 0.14);
+  --hd-accent-line: rgba(91, 155, 245, 0.38);
+
+  --hd-ok: #56b98a;
+  --hd-ok-soft: rgba(86, 185, 138, 0.12);
+
+  --hd-warn: #c9a05c;
+  --hd-warn-soft: rgba(201, 160, 92, 0.11);
+
+  --hd-danger: #dd6a62;
+  --hd-danger-soft: rgba(221, 106, 98, 0.12);
+
+  /* --- Bootstrap reads its colors from these variables ------------------ */
+  --bs-dark-rgb: 20, 22, 26;
+  --bs-body-color: #e6e8eb;
+  --bs-body-bg: #14161a;
+  --bs-body-bg-rgb: 20, 22, 26;
+  /* The light color is only the text color of the app - it is not a surface
+     that is used anywhere, so it stays the color of the text. */
+  --bs-light-rgb: 230, 232, 235;
+  --bs-emphasis-color: #f1f3f5;
+  --bs-secondary-color: #9aa1a9;
+  --bs-tertiary-color: #6f767e;
+  --bs-border-color: rgba(255, 255, 255, 0.12);
+  --bs-border-color-translucent: rgba(255, 255, 255, 0.09);
+
+  --bs-primary-rgb: 91, 155, 245;
+  --bs-secondary-rgb: 138, 146, 157;
+  --bs-success-rgb: 86, 185, 138;
+  /* The info color is the neutral gray on purpose: the app has no area of its
+     own that would need a second blue, and the accent already covers it. */
+  --bs-info-rgb: 138, 146, 157;
+  --bs-warning-rgb: 201, 160, 92;
+  --bs-danger-rgb: 221, 106, 98;
+
+  --bs-link-color: #5b9bf5;
+  --bs-link-hover-color: #7db0f7;
+
+  --bs-primary-text-emphasis: #7db0f7;
+  --bs-secondary-text-emphasis: #a7acb1;
+  --bs-success-text-emphasis: #56b98a;
+  --bs-info-text-emphasis: #9aa1a9;
+  --bs-warning-text-emphasis: #c9a05c;
+  --bs-danger-text-emphasis: #dd6a62;
+
+  --bs-primary-bg-subtle: rgba(91, 155, 245, 0.14);
+  --bs-primary-border-subtle: rgba(91, 155, 245, 0.38);
+  --bs-secondary-bg-subtle: rgba(255, 255, 255, 0.06);
+  --bs-secondary-border-subtle: rgba(255, 255, 255, 0.14);
+}
+
+/* --- the frame of the window -------------------------------------------- */
+body,
+.app-shell {
+  background-color: var(--hd-bg);
+}
+
+/* The navigation bar is a neutral row, not a colored band: the accent is
+   reserved for the entries that lead somewhere. */
+.app-navbar {
+  background-color: var(--hd-surface-2) !important;
+  border-bottom: 1px solid var(--hd-border);
+}
+
+body .navbar .nav-link {
+  color: var(--hd-text-dim);
+}
+
+body .navbar .nav-link:hover,
+body .navbar .nav-link:focus {
+  color: var(--hd-text);
+}
+
+/* The entry of the page that is open is the accent color. */
+body .navbar .nav-link.router-link-active {
+  color: var(--hd-accent);
+  font-weight: 600;
+}
+
+/* --- buttons ------------------------------------------------------------ */
+/* The buttons are quiet: a tinted background with the color of the meaning in
+   the text. A screen with many buttons stays readable this way. */
+.btn-primary {
+  --bs-btn-color: var(--hd-accent);
+  --bs-btn-bg: var(--hd-accent-soft);
+  --bs-btn-border-color: var(--hd-accent-line);
+  --bs-btn-hover-color: var(--hd-accent-strong);
+  --bs-btn-hover-bg: rgba(91, 155, 245, 0.22);
+  --bs-btn-hover-border-color: rgba(91, 155, 245, 0.55);
+  --bs-btn-active-color: var(--hd-accent-strong);
+  --bs-btn-active-bg: rgba(91, 155, 245, 0.26);
+  --bs-btn-active-border-color: rgba(91, 155, 245, 0.6);
+  --bs-btn-disabled-color: rgba(91, 155, 245, 0.45);
+  --bs-btn-disabled-bg: rgba(91, 155, 245, 0.08);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-success {
+  --bs-btn-color: var(--hd-ok);
+  --bs-btn-bg: var(--hd-ok-soft);
+  --bs-btn-border-color: rgba(86, 185, 138, 0.32);
+  --bs-btn-hover-color: #6fce9f;
+  --bs-btn-hover-bg: rgba(86, 185, 138, 0.2);
+  --bs-btn-hover-border-color: rgba(86, 185, 138, 0.5);
+  --bs-btn-active-bg: rgba(86, 185, 138, 0.24);
+  --bs-btn-active-border-color: rgba(86, 185, 138, 0.55);
+  --bs-btn-disabled-color: rgba(86, 185, 138, 0.4);
+  --bs-btn-disabled-bg: rgba(86, 185, 138, 0.06);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-warning {
+  --bs-btn-color: var(--hd-warn);
+  --bs-btn-bg: var(--hd-warn-soft);
+  --bs-btn-border-color: rgba(201, 160, 92, 0.32);
+  --bs-btn-hover-color: #dbb47a;
+  --bs-btn-hover-bg: rgba(201, 160, 92, 0.2);
+  --bs-btn-hover-border-color: rgba(201, 160, 92, 0.5);
+  --bs-btn-active-bg: rgba(201, 160, 92, 0.24);
+  --bs-btn-active-border-color: rgba(201, 160, 92, 0.55);
+  --bs-btn-disabled-color: rgba(201, 160, 92, 0.4);
+  --bs-btn-disabled-bg: rgba(201, 160, 92, 0.06);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-danger {
+  --bs-btn-color: var(--hd-danger);
+  --bs-btn-bg: var(--hd-danger-soft);
+  --bs-btn-border-color: rgba(221, 106, 98, 0.32);
+  --bs-btn-hover-color: #e88b85;
+  --bs-btn-hover-bg: rgba(221, 106, 98, 0.2);
+  --bs-btn-hover-border-color: rgba(221, 106, 98, 0.5);
+  --bs-btn-active-bg: rgba(221, 106, 98, 0.24);
+  --bs-btn-active-border-color: rgba(221, 106, 98, 0.55);
+  --bs-btn-disabled-color: rgba(221, 106, 98, 0.4);
+  --bs-btn-disabled-bg: rgba(221, 106, 98, 0.06);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-secondary {
+  --bs-btn-color: var(--hd-text);
+  --bs-btn-bg: rgba(255, 255, 255, 0.06);
+  --bs-btn-border-color: var(--hd-border-strong);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.11);
+  --bs-btn-hover-border-color: rgba(255, 255, 255, 0.24);
+  --bs-btn-active-bg: rgba(255, 255, 255, 0.14);
+  --bs-btn-active-border-color: rgba(255, 255, 255, 0.28);
+  --bs-btn-disabled-color: rgba(255, 255, 255, 0.35);
+  --bs-btn-disabled-bg: rgba(255, 255, 255, 0.04);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-outline-light {
+  --bs-btn-color: var(--hd-text-dim);
+  --bs-btn-border-color: var(--hd-border-strong);
+  --bs-btn-hover-color: var(--hd-text);
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.08);
+  --bs-btn-hover-border-color: rgba(255, 255, 255, 0.24);
+  --bs-btn-active-bg: rgba(255, 255, 255, 0.12);
+  --bs-btn-active-border-color: rgba(255, 255, 255, 0.28);
+  --bs-btn-disabled-color: rgba(255, 255, 255, 0.3);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-outline-danger {
+  --bs-btn-color: var(--hd-danger);
+  --bs-btn-border-color: rgba(221, 106, 98, 0.4);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: rgba(221, 106, 98, 0.28);
+  --bs-btn-hover-border-color: rgba(221, 106, 98, 0.6);
+  --bs-btn-active-bg: rgba(221, 106, 98, 0.32);
+  --bs-btn-active-border-color: rgba(221, 106, 98, 0.65);
+  --bs-btn-disabled-color: rgba(221, 106, 98, 0.35);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+.btn-outline-secondary {
+  --bs-btn-color: var(--hd-text-dim);
+  --bs-btn-border-color: var(--hd-border-strong);
+  --bs-btn-hover-color: var(--hd-text);
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.08);
+  --bs-btn-hover-border-color: rgba(255, 255, 255, 0.24);
+  --bs-btn-active-bg: rgba(255, 255, 255, 0.12);
+  --bs-btn-active-border-color: rgba(255, 255, 255, 0.28);
+  --bs-btn-disabled-color: rgba(255, 255, 255, 0.3);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+/* The info color is neutral, so the outline of it is neutral too. */
+.btn-outline-info {
+  --bs-btn-color: var(--hd-text-dim);
+  --bs-btn-border-color: var(--hd-border-strong);
+  --bs-btn-hover-color: var(--hd-text);
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.08);
+  --bs-btn-hover-border-color: rgba(255, 255, 255, 0.24);
+  --bs-btn-active-bg: rgba(255, 255, 255, 0.12);
+  --bs-btn-active-border-color: rgba(255, 255, 255, 0.28);
+  --bs-btn-disabled-color: rgba(255, 255, 255, 0.3);
+  --bs-btn-disabled-border-color: transparent;
+}
+
+/* The buttons of the window frame (minimize, maximize, close) are links. They
+   stay in the gray scale - the accent is reserved for the navigation. */
+.btn-link {
+  --bs-btn-color: var(--hd-text-dim);
+  --bs-btn-hover-color: var(--hd-text);
+  --bs-btn-active-color: var(--hd-text);
+  --bs-btn-disabled-color: rgba(255, 255, 255, 0.3);
+}
+
+/* --- badges ------------------------------------------------------------- */
+/* A badge is a label, not a highlight: the gray ones stay gray, only the
+   state of a channel keeps its color. */
+body .badge.bg-info,
+body .badge.bg-secondary,
+body .badge.bg-light {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  color: var(--hd-text-dim) !important;
+  border: 1px solid var(--hd-border);
+}
+
+body .badge.bg-success {
+  background-color: var(--hd-ok-soft) !important;
+  color: var(--hd-ok) !important;
+  border: 1px solid rgba(86, 185, 138, 0.3);
+}
+
+body .badge.bg-warning {
+  background-color: var(--hd-warn-soft) !important;
+  color: var(--hd-warn) !important;
+  border: 1px solid rgba(201, 160, 92, 0.3);
+}
+
+/* One badge that keeps the accent: it marks the files that are shared with
+   the other side of the channel. */
+.hd-badge-accent {
+  background-color: var(--hd-accent-soft) !important;
+  color: var(--hd-accent) !important;
+  border: 1px solid var(--hd-accent-line);
+}
+
+/* --- the messages of the app --------------------------------------------- */
+.toast {
+  background-color: var(--hd-surface-2);
+  border: 1px solid var(--hd-border);
+  color: var(--hd-text);
+}
+
+/* --- the text colors of the states -------------------------------------- */
+.text-success {
+  color: var(--hd-ok) !important;
+}
+
+.text-danger {
+  color: var(--hd-danger) !important;
+}
+
+.text-warning {
+  color: var(--hd-warn) !important;
+}
+
+.text-info {
+  color: var(--hd-text-dim) !important;
+}
+
+/* --- the message boxes -------------------------------------------------- */
+.alert-danger {
+  --bs-alert-color: var(--hd-danger);
+  --bs-alert-bg: var(--hd-danger-soft);
+  --bs-alert-border-color: rgba(221, 106, 98, 0.3);
+}
+
+.alert-warning {
+  --bs-alert-color: var(--hd-warn);
+  --bs-alert-bg: var(--hd-warn-soft);
+  --bs-alert-border-color: rgba(201, 160, 92, 0.3);
+}
+
+/* --- the dialogs -------------------------------------------------------- */
+.modal-content {
+  background-color: var(--hd-surface-2);
+  border: 1px solid var(--hd-border);
+  color: var(--hd-text);
+}
+
+.modal-header,
+.modal-footer {
+  border-color: var(--hd-border);
+}
+
+.form-control,
+.form-select {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: var(--hd-border-strong);
+  color: var(--hd-text);
+}
+
+.form-control:focus,
+.form-select:focus {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: var(--hd-accent-line);
+  color: var(--hd-text);
+  box-shadow: 0 0 0 0.2rem rgba(91, 155, 245, 0.15);
+}
+
+.form-control::placeholder {
+  color: var(--bs-tertiary-color);
+}

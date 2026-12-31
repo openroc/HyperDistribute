@@ -11,7 +11,7 @@
       <div class="ch-head-text min-w-0">
         <div class="d-flex align-items-center gap-2 min-w-0">
           <h3 class="ch-name text-truncate min-w-0" :title="ch.name">{{ ch.name }}</h3>
-          <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ roleLabel(ch.role) }}</span>
+          <span class="badge ch-role bg-secondary">{{ roleLabel(ch.role) }}</span>
           <button class="btn btn-sm ch-rename" :title="t('card.action.rename')" @click="$emit('rename', ch)">
             <i class="bi bi-pencil"></i>
           </button>
@@ -119,14 +119,14 @@ defineEmits<{
   gap: 0.62rem;
   padding: 0.85rem;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--bs-border-color-translucent);
+  background: var(--hd-surface);
+  border: 1px solid var(--hd-border);
   transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 
 .ch-card:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: var(--hd-surface-2);
+  border-color: var(--hd-border-strong);
   transform: translateY(-1px);
 }
 
@@ -136,6 +136,8 @@ defineEmits<{
   gap: 0.7rem;
 }
 
+/* The logo of the card. One color only - a gradient of two colors was the
+   loudest spot of the page. */
 .ch-logo {
   width: 2.25rem;
   height: 2.25rem;
@@ -144,8 +146,8 @@ defineEmits<{
   align-items: center;
   justify-content: center;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
-  color: #fff;
+  background: var(--hd-accent-soft);
+  color: var(--hd-accent);
   font-size: 1.1rem;
 }
 
@@ -199,7 +201,7 @@ defineEmits<{
 
 .ch-copy:hover,
 .ch-copy:focus {
-  color: #fff;
+  color: var(--hd-text);
 }
 
 .ch-rename {
@@ -213,7 +215,7 @@ defineEmits<{
 
 .ch-rename:hover,
 .ch-rename:focus {
-  color: #fff;
+  color: var(--hd-text);
 }
 
 .ch-status {
@@ -236,9 +238,9 @@ defineEmits<{
 }
 
 .ch-status-running {
-  background: rgba(25, 135, 84, 0.18);
-  border-color: rgba(25, 135, 84, 0.4);
-  color: #6ee7a8;
+  background: var(--hd-ok-soft);
+  border-color: rgba(86, 185, 138, 0.3);
+  color: var(--hd-ok);
 }
 
 .ch-status-running .ch-status-dot {
@@ -246,15 +248,15 @@ defineEmits<{
 }
 
 .ch-status-stopped {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--bs-border-color-translucent);
-  color: var(--bs-secondary-color);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--hd-border);
+  color: var(--hd-text-dim);
 }
 
 .ch-status-pending {
-  background: rgba(255, 193, 7, 0.16);
-  border-color: rgba(255, 193, 7, 0.4);
-  color: #ffd66b;
+  background: var(--hd-warn-soft);
+  border-color: rgba(201, 160, 92, 0.3);
+  color: var(--hd-warn);
 }
 
 @keyframes ch-pulse {
@@ -303,9 +305,9 @@ defineEmits<{
   border-radius: 8px;
   font-size: 0.72rem;
   line-height: 1.35;
-  color: var(--bs-warning-text-emphasis, #ffc107);
-  background: rgba(255, 193, 7, 0.08);
-  border: 1px solid rgba(255, 193, 7, 0.25);
+  color: var(--hd-warn);
+  background: var(--hd-warn-soft);
+  border: 1px solid rgba(201, 160, 92, 0.24);
 }
 
 .ch-discovery i {

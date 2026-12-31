@@ -315,8 +315,8 @@ function showChannelInfo(ch: ChannelInfo) {
   gap: 0.15rem;
   padding: 0.55rem 0.85rem;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--bs-border-color-translucent);
+  background: var(--hd-surface);
+  border: 1px solid var(--hd-border);
 }
 
 .home-stat-label {
@@ -381,8 +381,8 @@ function showChannelInfo(ch: ChannelInfo) {
   text-align: center;
   padding: 3rem 1rem;
   border-radius: 16px;
-  border: 1px dashed var(--bs-border-color-translucent);
-  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed var(--hd-border-strong);
+  background: transparent;
 }
 
 .home-empty-icon {
@@ -394,8 +394,8 @@ function showChannelInfo(ch: ChannelInfo) {
   justify-content: center;
   border-radius: 50%;
   font-size: 1.6rem;
-  color: #fff;
-  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
+  color: var(--hd-accent);
+  background: var(--hd-accent-soft);
 }
 
 .home-empty h3 {

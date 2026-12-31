@@ -17,7 +17,7 @@
               <div class="d-flex align-items-center gap-2 flex-wrap">
                 <h5 class="modal-title mb-0">{{ t('info.title') }}</h5>
                 <span v-if="channelInfoData" class="fs-6 fw-normal text-muted text-truncate">{{ channelInfoData.name }}</span>
-                <span v-if="channelInfoData" class="badge" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
+                <span v-if="channelInfoData" class="badge bg-secondary">
                   {{ roleLabel(channelInfoData.role) }}
                 </span>
                 <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ statusLabel(channelInfoData.status) }}</span>
@@ -580,8 +580,8 @@ defineExpose({ open });
    carries data-bs-theme="dark", so every Bootstrap component inside it
    (form controls, buttons, the close button) is dark as well. */
 .info-header {
-  background: var(--bs-tertiary-bg);
-  border-bottom: 1px solid var(--bs-border-color-translucent);
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--hd-border);
   flex-wrap: wrap;
   gap: 0.75rem;
 }
@@ -593,8 +593,8 @@ defineExpose({ open });
   align-items: center;
   justify-content: center;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--bs-primary), var(--bs-info));
-  color: #fff;
+  background: var(--hd-accent-soft);
+  color: var(--hd-accent);
   font-size: 1.25rem;
   flex-shrink: 0;
 }
@@ -710,7 +710,7 @@ defineExpose({ open });
 }
 
 .info-panel-icon {
-  color: var(--bs-info);
+  color: var(--hd-text-dim);
 }
 
 .info-filter {

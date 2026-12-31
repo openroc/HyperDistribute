@@ -1,6 +1,6 @@
 <template>
   <div id="app" class="app-shell bg-dark text-light">
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary app-navbar" style="-webkit-app-region: drag">
+    <nav class="navbar navbar-expand-lg navbar-dark app-navbar" style="-webkit-app-region: drag">
       <div class="container-fluid">
         <a class="navbar-brand d-flex align-items-center gap-2" href="#">
           <img :src="appIcon" alt="HyperDistribute" class="brand-icon" width="26" height="26" />
@@ -10,13 +10,13 @@
           <router-link class="nav-link me-3" to="/">{{ t('app.nav.channels') }}</router-link>
           <router-link class="nav-link me-3" to="/about">{{ t('app.nav.about') }}</router-link>
           <router-link class="nav-link me-3" to="/settings">{{ t('app.nav.settings') }}</router-link>
-          <button class="btn btn-link text-white p-1" @click="minimizeWindow" :title="t('app.window.minimize')">
+          <button class="btn btn-link p-1" @click="minimizeWindow" :title="t('app.window.minimize')">
             <i class="bi bi-dash"></i>
           </button>
-          <button class="btn btn-link text-white p-1" @click="maximizeWindow" :title="t('app.window.maximize')">
+          <button class="btn btn-link p-1" @click="maximizeWindow" :title="t('app.window.maximize')">
             <i class="bi bi-square"></i>
           </button>
-          <button class="btn btn-link text-white p-1" @click="closeWindow" :title="t('app.window.close')">
+          <button class="btn btn-link p-1" @click="closeWindow" :title="t('app.window.close')">
             <i class="bi bi-x-lg"></i>
           </button>
         </div>
@@ -169,9 +169,10 @@ function closeWindow() {
 }
 
 /* The entry of the page that is open is a little brighter - it shows where
-   the navigation leads. */
+   the navigation leads. The color is the accent of the app, the rest of the
+   bar stays neutral. */
 .app-navbar .nav-link.router-link-active {
-  color: #fff;
+  color: var(--hd-accent);
   font-weight: 600;
 }
 
@@ -197,7 +198,7 @@ function closeWindow() {
   right: 3px;
   width: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.24);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease;

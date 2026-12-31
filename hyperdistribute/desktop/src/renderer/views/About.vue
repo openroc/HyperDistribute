@@ -180,8 +180,8 @@ onMounted(async () => {
 .about-card {
   padding: 0.85rem 1rem;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--bs-border-color-translucent);
+  background: var(--hd-surface);
+  border: 1px solid var(--hd-border);
   margin-bottom: 0.85rem;
 }
 

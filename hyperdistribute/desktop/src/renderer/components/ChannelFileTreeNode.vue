@@ -120,7 +120,7 @@ function ownershipLabel(node: FileTreeNode): string {
 
 function ownershipClass(node: FileTreeNode): string {
   const state = node.ownership || resolveOwnership(node);
-  if (state === 'shared') return 'bg-info';
+  if (state === 'shared') return 'hd-badge-accent';
   if (state === 'local') return 'bg-secondary';
   return 'bg-light text-muted border';
 }
@@ -175,12 +175,14 @@ function ownershipClass(node: FileTreeNode): string {
   font-weight: 600;
 }
 
+/* The icons of the tree are not colored: a folder is a little brighter than
+   a file, that is enough to tell them apart. */
 .tree-dir {
-  color: #f0b429;
+  color: var(--hd-text);
 }
 
 .tree-file {
-  color: #8ab4f8;
+  color: var(--hd-text-dim);
 }
 
 .tree-count {
