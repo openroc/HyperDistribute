@@ -77,7 +77,12 @@ export const api = {
     // Restores the local copy of the channel content from the channel drive.
     restore: (id: string) =>
       window.electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_RESTORE, { id }),
-    onStatus: (callback: (data: unknown[]) => void) =>
+    // The version history of the channel is read through the store: it is
+    // the one that keeps the state of the channels.
+    //
+    // The preload bridge hands the payload of the status event to the
+    // callback - the callback gets the data, not an array of arguments.
+    onStatus: (callback: (data: unknown) => void) =>
       window.electron.ipcRenderer.on(IPC_CHANNELS.CHANNEL_STATUS, callback),
   },
 };

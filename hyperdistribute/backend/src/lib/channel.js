@@ -13,6 +13,23 @@ const chokidar = require('chokidar');
 
 const { CHANNEL_ROLE, CHANNEL_STATUS, IPC_CHANNELS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
+const { isPathInside, guardLocalDrive } = require('./paths');
+const { validateChannelName, normalizeChannelDescription } = require('./validate');
+const {
+  versionFileMap,
+  safeBlobsLength,
+  restoreLocalFolder,
+  repairMarkerPath,
+  hasRepairMarker,
+  writeRepairMarker,
+  setRepairState,
+  localFileNames,
+  normalizeVersionLimit,
+  normalizeVersion,
+  getChannelVersions,
+  previewChannelTruncate,
+  truncateChannel,
+} = require('./history');
 
 let backendManifest = null;
 
@@ -37,10 +54,6 @@ function readBackendManifest() {
 // default, and the upper bound the UI may ask for.
 const DEFAULT_FILE_LIST_LIMIT = 100;
 const MAX_FILE_LIST_LIMIT = 1000;
-
-// The description of a channel is a short note that helps the user to tell
-// several channels apart. It is optional, may be empty and is capped.
-const MAX_CHANNEL_DESCRIPTION_LENGTH = 500;
 
 // The time a start may take before it gives up on the DHT.
 //
@@ -100,177 +113,6 @@ async function getFolderSize(folder) {
   return total;
 }
 
-function isPathInside(basePath, targetPath) {
-  // Resolve both paths and check if target is inside base
-  const resolvedBase = require('path').resolve(basePath);
-  const resolvedTarget = require('path').resolve(targetPath);
-  return resolvedTarget.startsWith(resolvedBase + require('path').sep);
-}
-
-// Splits a key into its path segments and removes "." and "..".
-// Returns null when the key escapes the root.
-function splitKeySegments(key) {
-  const segments = String(key == null ? '' : key).split(/[\\/]+/);
-  const stack = [];
-  for (const segment of segments) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
-      // A key that walks above the root is not allowed at all.
-      if (stack.length === 0) return null;
-      stack.pop();
-      continue;
-    }
-    stack.push(segment);
-  }
-  return stack;
-}
-
-// The absolute path of a key inside a root folder.
-// Returns null when the key would end up outside of the root.
-function resolveKeyInside(root, key) {
-  const rootPath = require('path').resolve(root);
-  const segments = splitKeySegments(key);
-  if (!segments || segments.length === 0) return null;
-  const target = require('path').join(rootPath, ...segments);
-  if (!isPathInside(rootPath, target)) return null;
-  return target;
-}
-
-// Checks whether a symlink target stays inside the root folder.
-//
-// A linkname that starts with "/" is relative to the root of the drive (the
-// convention of localdrive). Everything else points to an arbitrary place on
-// the machine and is therefore refused - a peer must not be able to make the
-// sync create a link to e.g. "C:/Windows/System32".
-// The returned value is the linkname in the root relative form ("/a/b").
-function resolveLinkInside(root, linkname) {
-  if (typeof linkname !== 'string' || !linkname) return null;
-  const raw = linkname.replace(/\\/g, '/');
-  if (!raw.startsWith('/')) return null;
-  const segments = splitKeySegments(raw);
-  if (!segments || segments.length === 0) return null;
-  return '/' + segments.join('/');
-}
-
-// The real path of a directory, or the path itself when it does not exist.
-function realPathOrSelf(target) {
-  try {
-    return fs.realpathSync(target);
-  } catch (_) {
-    return require('path').resolve(target);
-  }
-}
-
-// Protects a local drive folder against symlink attacks.
-//
-// A peer that may write into the channel drive can plant an entry with a
-// "linkname". The reader would materialise that link and a later file with
-// the same key would be written *through* the link - outside of the folder.
-// The guard therefore refuses every link that leaves the folder and removes
-// an already existing link before a file is written.
-function guardLocalDrive(local, root, log) {
-  const rootPath = require('path').resolve(root);
-  const logWarn = (message) => {
-    if (typeof log === 'function') log(message);
-  };
-
-  // Makes sure that a directory inside the root is a real directory inside
-  // the root - a link to somewhere else is not allowed.
-  const assertDirInside = (dir) => {
-    const rootReal = realPathOrSelf(rootPath);
-    const dirReal = realPathOrSelf(dir);
-    if (dirReal !== rootReal && !dirReal.startsWith(rootReal + require('path').sep)) {
-      throw new Error(`Refused to write outside of the channel folder: ${dirReal}`);
-    }
-  };
-
-  // Creates the missing directories of a path and verifies that they are
-  // inside the root. The check happens before the directories are created,
-  // so a link to another folder cannot be used to create files there.
-  const ensureDirInside = (dir) => {
-    const missing = [];
-    let current = dir;
-    while (!fs.existsSync(current)) {
-      const parent = require('path').dirname(current);
-      if (parent === current) break;
-      missing.push(current);
-      current = parent;
-    }
-    assertDirInside(current);
-    if (missing.length > 0) {
-      fs.mkdirSync(dir, { recursive: true });
-      assertDirInside(dir);
-    }
-  };
-
-  const originalSymlink = local.symlink.bind(local);
-  local.symlink = async (key, linkname) => {
-    const safeLink = resolveLinkInside(rootPath, linkname);
-    if (!safeLink) {
-      logWarn(`  refused a link outside of the channel folder: ${key} -> ${linkname}`);
-      return;
-    }
-    try {
-      await originalSymlink(key, safeLink);
-    } catch (err) {
-      // A link that cannot be created (Windows needs the right privilege for
-      // file links) must not break the whole mirror.
-      logWarn(`  could not create the link ${key}: ${err.message}`);
-    }
-  };
-
-  const originalCreateWriteStream = local.createWriteStream.bind(local);
-  local.createWriteStream = (key, opts) => {
-    const filename = resolveKeyInside(rootPath, key);
-    if (!filename) {
-      throw new Error(`Refused a file outside of the channel folder: ${key}`);
-    }
-    const dir = require('path').dirname(filename);
-    ensureDirInside(dir);
-    assertDirInside(dir);
-    try {
-      // An existing link at the target would make the write follow it and
-      // change a file outside of the folder. The link is removed, the file is
-      // created again as a regular file.
-      const stat = fs.lstatSync(filename);
-      if (stat.isSymbolicLink()) fs.unlinkSync(filename);
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
-    }
-    return originalCreateWriteStream(key, opts);
-  };
-
-  return local;
-}
-
-// Windows reserves a few names for its devices - they can never be used as
-// a folder name.
-const RESERVED_CHANNEL_NAMES = new Set([
-  'con', 'prn', 'aux', 'nul',
-  'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
-  'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
-]);
-
-// Checks a channel name. The name becomes a folder name below the data
-// directory, so it must not be able to escape it.
-// Returns null when the name is valid, otherwise the reason.
-function validateChannelName(name) {
-  if (typeof name !== 'string') return 'The channel name is missing.';
-  const trimmed = name.trim();
-  if (!trimmed) return 'The channel name must not be empty.';
-  if (trimmed.length > 64) return 'The channel name must not be longer than 64 characters.';
-  if (/[\\/:*?"<>|]/.test(trimmed)) {
-    return 'The channel name must not contain any of these characters: \\ / : * ? " < > |';
-  }
-  if (/[\x00-\x1f]/.test(trimmed)) return 'The channel name must not contain control characters.';
-  if (trimmed === '.' || trimmed === '..') return 'The channel name must not be "." or "..".';
-  if (/[ .]$/.test(trimmed)) return 'The channel name must not end with a space or a dot.';
-  if (RESERVED_CHANNEL_NAMES.has(trimmed.toLowerCase())) {
-    return `"${trimmed}" is a reserved device name and cannot be used.`;
-  }
-  return null;
-}
-
 // Removes everything inside a directory but keeps the directory itself.
 function clearDirectoryContents(dir) {
   if (!dir || !fs.existsSync(dir)) return;
@@ -288,26 +130,6 @@ function isStorageLockError(err) {
   if (err.code === 'LOCKED' || err.code === 'ELOCKED') return true;
   const message = String(err.message || '');
   return message.includes('File descriptor could not be locked');
-}
-
-// Normalizes the description of a channel.
-//
-// The description is optional metadata: an empty value is valid (it clears
-// the description) and a value that is not a string is refused - the
-// configuration file must only contain a string here.
-function normalizeChannelDescription(description) {
-  if (description === undefined || description === null) return { ok: true, value: '' };
-  if (typeof description !== 'string') {
-    return { ok: false, error: 'The channel description must be a string.' };
-  }
-  const value = description.trim();
-  if (value.length > MAX_CHANNEL_DESCRIPTION_LENGTH) {
-    return {
-      ok: false,
-      error: `The channel description must not be longer than ${MAX_CHANNEL_DESCRIPTION_LENGTH} characters.`,
-    };
-  }
-  return { ok: true, value };
 }
 
 // Remove getRandomPort since we no longer need DHT
@@ -363,6 +185,12 @@ class ChannelService extends EventEmitter {
     const channelsToAutoStart = [];
     Object.entries(this.cfg.channels).forEach(([id, info]) => {
       if (!this.instances.has(id)) {
+        // A rollback that failed and whose local folder could not be put back
+        // leaves the channel in the repair state: the sync stays paused until
+        // the local folder is restored from the drive. The marker in the
+        // storage folder is read as well - it is the state that survives a
+        // configuration file that could not be written.
+        const needsRepair = info.needsRepair === true || this._hasRepairMarker(id);
         this.instances.set(id, {
           status: CHANNEL_STATUS.STOPPED,
           id,
@@ -388,6 +216,11 @@ class ChannelService extends EventEmitter {
           driveWatcher: null,
           local: null,
           startTime: null,
+          // A rollback that failed and whose local folder could not be put
+          // back leaves the channel in the repair state: the sync stays
+          // paused until the local folder is restored from the drive.
+          rollbackNeedsRepair: needsRepair,
+          syncPaused: needsRepair,
         });
       }
       // Auto-start channels that were running when app was closed
@@ -531,6 +364,11 @@ class ChannelService extends EventEmitter {
     inst.local = null;
     inst.startTime = null;
     inst.status = CHANNEL_STATUS.STOPPED;
+    // A channel that is not rolled back any more releases the pause of the
+    // sync. A channel in the repair state keeps it: a sync of a half rolled
+    // back local folder would push that folder into the drive and delete the
+    // content that is still there.
+    inst.syncPaused = inst.rollbackNeedsRepair === true;
     // The size cache lives on the service, not on the instance.
     this.sizeCache.delete(id);
   }
@@ -723,6 +561,9 @@ class ChannelService extends EventEmitter {
       discoveryError: inst.discoveryError || null,
       // How often the lookup was forced because the channel had no peers.
       discoveryRefreshes: inst.discoveryRefreshes || 0,
+      // True when the local folder of the channel has to be restored from the
+      // drive: a rollback failed and the folder could not be put back.
+      needsRepair: inst.rollbackNeedsRepair === true,
       time,
     };
   }
@@ -1141,6 +982,14 @@ class ChannelService extends EventEmitter {
         .on('error', (err) => this.log(`Watcher error: ${err.message}`));
       this.autoSyncWatches.set(id, watcher);
       this.log(`  auto-sync enabled (writer, debounced 300ms)`);
+      if (inst.rollbackNeedsRepair) {
+        // The local folder of this channel was not restored after a failed
+        // rollback. The first sync is skipped: it would push the half rolled
+        // back folder into the drive and delete the content that is still
+        // there. The folder has to be restored from the drive first.
+        this.log('  the first sync is skipped: the local folder of this channel must be restored from the drive (restore)');
+        return;
+      }
       // Initial sync for existing files/directories (not awaited: it must not
       // block the start of the channel).
       this._syncWriter(id);
@@ -1431,6 +1280,13 @@ class ChannelService extends EventEmitter {
 
     const run = async () => {
       try {
+        // A rollback of the channel pauses the sync: the mirror would push
+        // the rolled back files into the drive again and undo the rollback.
+        if (inst.syncPaused) {
+          this.log('  writer sync skipped: the channel is being rolled back');
+          return;
+        }
+
         // Guard: if the local folder disappeared (unmounted drive, deleted
         // folder) we must not prune the channel content.
         if (!fs.existsSync(inst.localDataFolder)) {
@@ -1529,10 +1385,16 @@ class ChannelService extends EventEmitter {
   //
   // Only a reader can restore: for a writer the local folder is the source
   // of the channel, and a restore would push local files into the channel.
+  //
+  // A writer whose rollback failed is the one exception: its local folder is
+  // in a broken state and the channel waits for it to be put back. The restore
+  // puts the local folder back to the state of the drive and releases the
+  // channel.
   async restoreFromDrive(id) {
     const inst = this.instances.get(id);
     if (!inst) throw new Error('Channel not found');
-    if (inst.role !== CHANNEL_ROLE.READER) {
+    const isRepair = inst.role === CHANNEL_ROLE.WRITER && inst.rollbackNeedsRepair === true;
+    if (inst.role !== CHANNEL_ROLE.READER && !isRepair) {
       throw new Error('Only a reader can restore files from the channel drive.');
     }
     if (inst.status !== CHANNEL_STATUS.RUNNING || !inst.drive || !inst.local) {
@@ -1547,6 +1409,19 @@ class ChannelService extends EventEmitter {
       if (inst.status !== CHANNEL_STATUS.RUNNING || !inst.drive || !inst.local) {
         throw new Error('The channel drive is only available while the channel is running.');
       }
+      if (isRepair) {
+        // The local folder is put back to the state of the drive. The channel
+        // works again afterwards.
+        const restored = await this._restoreLocalFolder(inst, inst.drive.version);
+        if (!restored) {
+          throw new Error('The local folder could not be restored from the drive.');
+        }
+        if (this._setRepairState(id, false) === false) {
+          throw new Error('The local folder was restored, but the state of the channel could not be saved - the sync of the channel stays paused. Please run the restore again.');
+        }
+        this.log('  the local folder was restored from the drive - the channel works again');
+        return { restored: 0, missing: 0, files: [], repaired: true };
+      }
       const missing = await this._missingDriveFiles(id);
       await this._mirrorReader(id);
       const restored = missing.filter((rel) => {
@@ -1558,10 +1433,13 @@ class ChannelService extends EventEmitter {
     };
 
     // The same serialization as the automatic sync: two mirrors would write to
-    // the same folder at the same time.
-    inst.readerChain = (inst.readerChain || Promise.resolve()).then(run, run);
+    // the same folder at the same time. The repair of a writer is serialized
+    // with the writer chain - the sync of the writer must not run while the
+    // local folder is put back.
+    const chainKey = isRepair ? 'writerChain' : 'readerChain';
+    inst[chainKey] = (inst[chainKey] || Promise.resolve()).then(run, run);
     try {
-      return await inst.readerChain;
+      return await inst[chainKey];
     } catch (err) {
       throw new Error(`Restore from drive failed: ${err.message}`);
     }
@@ -1993,6 +1871,9 @@ class ChannelService extends EventEmitter {
       time,
       // The UI uses this to tell "stopped" apart from "running without peers".
       running: inst.status === CHANNEL_STATUS.RUNNING,
+      // True when the local folder has to be restored from the drive: a
+      // rollback failed and the folder could not be put back.
+      needsRepair: inst.rollbackNeedsRepair === true,
       version: inst.drive ? inst.drive.version : 0,
       // The peers that are connected right now.
       peers,
@@ -2021,6 +1902,23 @@ class ChannelService extends EventEmitter {
       driveScanFailed: !!driveListing.failed,
     };
   }
+
+  // The version history, the rollback and the repair state live in
+  // ./history.js. The methods below are the way in - the desktop
+  // application, the TUI and the probes use them.
+  async getChannelVersions(id, options = {}) { return getChannelVersions(this, id, options); }
+  async previewChannelTruncate(id, version) { return previewChannelTruncate(this, id, version); }
+  async truncateChannel(id, version) { return truncateChannel(this, id, version); }
+  async _versionFileMap(drive, version) { return versionFileMap(drive, version); }
+  async _safeBlobsLength(drive, target) { return safeBlobsLength(this, drive, target); }
+  async _restoreLocalFolder(inst, version) { return restoreLocalFolder(this, inst, version); }
+  _repairMarkerPath(id) { return repairMarkerPath(this, id); }
+  _hasRepairMarker(id) { return hasRepairMarker(this, id); }
+  _writeRepairMarker(id, needsRepair) { return writeRepairMarker(this, id, needsRepair); }
+  _setRepairState(id, needsRepair) { return setRepairState(this, id, needsRepair); }
+  _localFileNames(inst) { return localFileNames(inst); }
+  _normalizeVersionLimit(limit) { return normalizeVersionLimit(limit); }
+  _normalizeVersion(version) { return normalizeVersion(version); }
 
   _normalizeListLimit(limit) {
     const parsed = parseInt(limit, 10);
@@ -2242,6 +2140,15 @@ class ChannelService extends EventEmitter {
     if (!inst) {
       return { ok: false, error: `Channel "${channelId}" does not exist.` };
     }
+    // While the channel is rolled back the local folder is rewritten by the
+    // rollback itself. A deletion in the middle of it would be undone by the
+    // rollback and would look as if it had worked.
+    if (inst.rollbackNeedsRepair === true) {
+      return { ok: false, error: 'The channel is in the repair state - restore the local folder from the drive before you delete a file.' };
+    }
+    if (inst.syncPaused) {
+      return { ok: false, error: 'The channel is being rolled back - wait until the rollback is finished.' };
+    }
     const localFolder = inst.localDataFolder;
     if (!localFolder) {
       return { ok: false, error: 'The channel has no local folder.' };
@@ -2307,6 +2214,18 @@ class ChannelService extends EventEmitter {
     const inst = this.instances.get(id);
     if (inst.role !== CHANNEL_ROLE.WRITER) {
       this.log(`Only writer can add files.`);
+      return false;
+    }
+    // While the channel is rolled back the local folder is rewritten by the
+    // rollback itself. A file that is written in the middle of it would be
+    // removed by the rollback and the sync would skip it anyway - so the
+    // write is refused instead of being lost.
+    if (inst.rollbackNeedsRepair === true) {
+      this.log(`The channel "${id}" is in the repair state - the file was not written. Restore the local folder from the drive first.`);
+      return false;
+    }
+    if (inst.syncPaused) {
+      this.log(`The channel "${id}" is being rolled back - the file was not written.`);
       return false;
     }
     if (!inst.localDataFolder) {

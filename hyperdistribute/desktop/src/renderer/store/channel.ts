@@ -77,6 +77,9 @@ export interface ChannelInfo {
   // True when the drive exists but could not be read completely. The ownership
   // of the local files cannot be shown in that case.
   driveScanFailed?: boolean;
+  // True when the local folder has to be restored from the drive: a rollback
+  // failed and the folder could not be put back.
+  needsRepair?: boolean;
 }
 
 export interface RestoreResult {
@@ -86,6 +89,70 @@ export interface RestoreResult {
   missing: number;
   // The paths of the restored files (relative to the local folder).
   files: string[];
+}
+
+// One version of the channel drive. Every change of the file list is a new
+// version - version 1 is the empty drive.
+export interface ChannelVersion {
+  version: number;
+  fileCount: number;
+  // The files that appeared in this version.
+  added: string[];
+  // The files that disappeared in this version.
+  removed: string[];
+  // The files whose content changed in this version.
+  changed: string[];
+  // True for the version the channel is at right now.
+  isCurrent: boolean;
+}
+
+export interface ChannelVersionsResult {
+  ok: boolean;
+  error?: string;
+  currentVersion: number;
+  versions: ChannelVersion[];
+  // True when older versions exist that are not in the list.
+  olderVersions: boolean;
+  limit: number;
+}
+
+// What a rollback to a version would change. It is a preview - nothing is
+// changed until the rollback is confirmed.
+export interface TruncatePreview {
+  ok: boolean;
+  error?: string;
+  version: number;
+  currentVersion: number;
+  fileCount: number;
+  files: string[];
+  // The files that are gone after the rollback.
+  removed: string[];
+  // The files that come back - they were deleted after the target version.
+  restored: string[];
+  // The files whose content becomes the older one again.
+  reverted: string[];
+  // The files that only exist in the local folder - the rollback of the local
+  // folder removes them as well.
+  localOnly: string[];
+  // The peers that are online right now - they follow the rollback.
+  peers: number;
+}
+
+export interface TruncateResult {
+  ok: boolean;
+  error?: string;
+  version: number;
+  previousVersion: number;
+  currentVersion: number;
+  removed: string[];
+  restored: string[];
+  reverted: string[];
+  localOnly: string[];
+  // False when the channel could not be started again after the rollback.
+  restarted: boolean;
+  // A problem that does not stop the rollback - e.g. the disk of the deleted
+  // versions was not released. The rollback itself worked.
+  warning?: string;
 }
 
 export const useChannelStore = defineStore('channel', () => {
@@ -198,6 +265,40 @@ export const useChannelStore = defineStore('channel', () => {
     return (result ?? { restored: 0, missing: 0, files: [] }) as RestoreResult;
   }
 
+  // The version history of a channel. Only the writer of a channel has one -
+  // the backend rejects every other role.
+  //
+  // The main process reports a failure as an error, so the result of this
+  // function is always a history that was read: the type says what the
+  // caller gets, not what could come back.
+  async function getChannelVersions(id: string, limit?: number): Promise<ChannelVersionsResult> {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_GET_VERSIONS, { id, limit });
+    const versions = result as ChannelVersionsResult;
+    if (!versions || versions.ok !== true) {
+      throw new Error((versions && versions.error) || 'The version history could not be read.');
+    }
+    return versions;
+  }
+
+  // Shows what a rollback to a version would change, without changing it.
+  async function previewChannelTruncate(id: string, version: number): Promise<TruncatePreview> {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_PREVIEW_TRUNCATE, { id, version });
+    return result as TruncatePreview;
+  }
+
+  // Rolls the channel back to an older version. Everything that was written
+  // after that version is gone - for the writer and for every reader.
+  async function truncateChannel(id: string, version: number): Promise<TruncateResult> {
+    const electron = getElectron();
+    if (!electron) throw new Error('IPC not available');
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_TRUNCATE, { id, version });
+    return result as TruncateResult;
+  }
+
   function listenStatus() {
     const electron = getElectron();
     if (!electron) return () => {};
@@ -228,6 +329,9 @@ export const useChannelStore = defineStore('channel', () => {
     getChannelInfo,
     openChannelFolder,
     restoreFromDrive,
+    getChannelVersions,
+    previewChannelTruncate,
+    truncateChannel,
     listenStatus,
   };
 });

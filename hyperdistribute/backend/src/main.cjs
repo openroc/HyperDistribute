@@ -4,7 +4,7 @@ const { Command } = require('commander');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { MainScreen, formatChannelInfo, formatRuntimeInfo } = require('./lib/screen.js');
+const { formatChannelInfo, formatRuntimeInfo } = require('./lib/format.js');
 const { ChannelService } = require('./lib/channel.js');
 
 const program = new Command();
@@ -51,6 +51,10 @@ function splitCommand(text) {
 }
 
 async function startScreen(channelService) {
+  // The screen is loaded here and not at the top of the file: the terminal
+  // UI needs blessed, the commands do not. A daemon or a single command
+  // must not load a library for a screen that is never drawn.
+  const { MainScreen } = require('./lib/screen.js');
   const screen = new MainScreen();
   activeScreen = screen;
   screen.render();
@@ -142,6 +146,8 @@ const COMMAND_HELP = [
   '  info <id> [--filter <text>]              show everything about a channel',
   '  set-desc <id> [text]                     set the description of a channel',
   '  set-name <id> <name>                     set the name of a channel',
+  '  history <id> [--limit <n>]               show the version history of a channel',
+  '  truncate <id> <version> [--yes]          roll a channel back to an older version',
   '  restore <id>                             restore the local copy from the drive',
   '  add-file <id> <path>                     add a file to the channel',
   '  delete-file <id> <path>                  delete a file of the local folder',
@@ -155,6 +161,10 @@ const COMMAND_HELP = [
   '  A folder with a space in its name needs the option --folder "path".',
   '  The id of a channel may be shortened - the beginning of it is enough when it',
   '  belongs to only one channel. Otherwise the known channels are listed.',
+  '  A rollback is not a cleanup: everything that was written after the version is',
+  '  gone for the writer and for every reader. "truncate" shows what it would',
+  '  change and only does it with "--yes".',
+  '  "history" shows the last versions of a channel - "--limit <n>" says how many.',
   '  This works for every command with an id - "join" is the exception: a channel',
   '  has to be known before it can be joined.',
 ];
@@ -169,6 +179,7 @@ const NAMED_OPTIONS = {
   '--folder': 'folder',
   '--path': 'folder',
   '--filter': 'filter',
+  '--limit': 'limit',
 };
 
 // Splits the arguments of a command into the named options and the rest.
@@ -447,6 +458,13 @@ async function runTuiCommand(channelService, parts, ask) {
       }
       await channelService.startChannel(id);
       log(`Started the channel "${info.name || id}".`);
+      // A channel in the repair state starts without syncing: the local
+      // folder is not in a known state and a sync would push a half rolled
+      // back folder into the drive.
+      if (info.needsRepair) {
+        log('  The channel is in the repair state: the sync stays paused until the local folder is restored.');
+        log('  Restore it with: restore <id>');
+      }
       break;
     }
     case 'stop': {
@@ -564,11 +582,18 @@ async function runTuiCommand(channelService, parts, ask) {
         break;
       }
       for (const channel of channels) {
-        log(`  ${channel.name} [${channel.role}] ${channel.status}`);
+        log(`  ${channel.name} [${channel.role}] ${channel.status}` +
+          (channel.needsRepair ? ' (needs repair)' : ''));
         // The whole id - the user needs it to type the commands of the
         // other channels.
         log(`    id: ${channel.id}`);
         if (channel.description) log(`    description: ${channel.description}`);
+        // A channel in the repair state does not sync: the local folder is
+        // not in a known state. The user has to know that, otherwise the
+        // channel looks like a channel that is simply stopped.
+        if (channel.needsRepair) {
+          log('    needs repair: the local folder has to be restored from the drive (restore <id>)');
+        }
       }
       break;
     }
@@ -634,6 +659,102 @@ async function runTuiCommand(channelService, parts, ask) {
       }
       break;
     }
+    case 'history': {
+      const wanted = positional[0];
+      if (!wanted) {
+        log('Usage: history <id>');
+        break;
+      }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
+      // A limit that is not a number is not silently ignored: the user gets
+      // a message and the default is used.
+      let limit = options.limit;
+      if (limit !== undefined) {
+        const parsed = Number(limit);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+          log(`"${limit}" is not a valid limit - the default is used.`);
+          limit = undefined;
+        }
+      }
+      const result = await channelService.getChannelVersions(id, { limit });
+      if (!result || result.ok !== true) {
+        log(result && result.error ? result.error : `Could not read the version history of "${id}".`);
+        break;
+      }
+      log(`Version history of "${id}" - the channel is at version ${result.currentVersion}:`);
+      // The newest version comes first - the same order as in the desktop
+      // application, so the version that can be rolled back to is at the top.
+      for (const version of [...result.versions].reverse()) {
+        const changes = [];
+        if (version.added.length) changes.push(`+${version.added.length} added`);
+        if (version.removed.length) changes.push(`-${version.removed.length} removed`);
+        if (version.changed.length) changes.push(`${version.changed.length} changed`);
+        const mark = version.isCurrent ? ' (current)' : '';
+        log(`  v${version.version}${mark}: ${version.fileCount} files` + (changes.length ? ` - ${changes.join(', ')}` : ''));
+      }
+      if (result.olderVersions) {
+        log('  Older versions exist that are not shown.');
+      }
+      log('  Roll the channel back with: truncate <id> <version> --yes');
+      break;
+    }
+    case 'truncate': {
+      const wanted = positional[0];
+      const versionText = positional[1];
+      if (!wanted || !versionText) {
+        log('Usage: truncate <id> <version> [--yes]');
+        break;
+      }
+      // The id may be shortened - see takeChannelId().
+      const id = takeChannelId(wanted);
+      if (!id) break;
+      const version = Number(versionText);
+      if (!Number.isFinite(version)) {
+        log('The version must be a whole number that is at least 1.');
+        break;
+      }
+      // A version is a whole number. A version like 3.7 would be rounded
+      // down by the backend and the rollback would go to another version
+      // than the one that is written here.
+      if (!Number.isInteger(version)) {
+        log('The version must be a whole number that is at least 1.');
+        break;
+      }
+      // The preview comes first: the user sees what the rollback would change
+      // before anything is changed.
+      const preview = await channelService.previewChannelTruncate(id, version);
+      if (!preview || preview.ok !== true) {
+        log(preview && preview.error ? preview.error : `Could not read the version ${version} of "${id}".`);
+        break;
+      }
+      log(`Rolling "${id}" back to version ${version} (the channel is at version ${preview.currentVersion}):`);
+      log(`  ${preview.fileCount} files in that version`);
+      if (preview.removed.length) log(`  gone: ${preview.removed.join(', ')}`);
+      if (preview.restored.length) log(`  back: ${preview.restored.join(', ')}`);
+      if (preview.reverted.length) log(`  older content again: ${preview.reverted.join(', ')}`);
+      if (preview.localOnly.length) log(`  only in the local folder, deleted as well: ${preview.localOnly.join(', ')}`);
+      // The warning is shown in both cases: it must be read before the
+      // rollback is done and it must be read when it is done.
+      log('  This is a rollback, not a cleanup: everything that was written after this');
+      log('  version is gone for the writer and for every reader. It cannot be undone.');
+      if (!options.yes) {
+        log('  Run it again with --yes to do it.');
+        break;
+      }
+      const result = await channelService.truncateChannel(id, version);
+      if (!result || result.ok !== true) {
+        log(result && result.error ? result.error : `Could not roll "${id}" back.`);
+      } else {
+        const removed = result.removed && result.removed.length ? result.removed.length : 0;
+        log(`Rolled "${id}" back to version ${result.currentVersion} (${removed} file(s) removed).`);
+        // A problem that does not stop the rollback is reported as well - the
+        // rollback itself worked.
+        if (result.warning) log(`  ${result.warning}`);
+      }
+      break;
+    }
     case 'restore': {
       const wanted = positional[0];
       if (!wanted) {
@@ -644,7 +765,11 @@ async function runTuiCommand(channelService, parts, ask) {
       const id = takeChannelId(wanted);
       if (!id) break;
       const result = await channelService.restoreFromDrive(id);
-      log(`Restored ${result.restored} of ${result.missing} missing files from the channel drive.`);
+      if (result && result.repaired) {
+        log(`The local folder of "${id}" was put back to the state of the channel drive - the channel works again.`);
+      } else {
+        log(`Restored ${result.restored} of ${result.missing} missing files from the channel drive.`);
+      }
       break;
     }
     case 'add-file': {
