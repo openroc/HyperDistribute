@@ -2,11 +2,32 @@
 //
 // The state of a channel, derived from the fields of the contract.
 //
-// Every function here is pure: it looks at a channel and returns what the
-// user should see. The card and the channel info dialog both need these
-// values, so they live in one place instead of being computed twice.
+// Every function here only looks at a channel and returns what the user
+// should see. The card and the channel info dialog both need these values,
+// so they live in one place instead of being computed twice.
+//
+// The names of the states are translated - they follow the language of the
+// interface that the user has chosen.
 
 import type { ChannelInfo } from '../store/channel';
+import { joinSentences, t } from './i18n';
+
+// The name of the state of a channel in the language of the interface.
+// A state that the app does not know is shown as it came from the backend.
+export function statusLabel(status: string): string {
+  if (status === 'running') return t('status.running');
+  if (status === 'stopped') return t('status.stopped');
+  if (status === 'starting') return t('status.starting');
+  if (status === 'stopping') return t('status.stopping');
+  return status;
+}
+
+// The name of the role of a channel in the language of the interface.
+export function roleLabel(role: string): string {
+  if (role === 'writer') return t('role.writer');
+  if (role === 'reader') return t('role.reader');
+  return role;
+}
 
 // The badge of the channel info dialog.
 export function statusClass(status: string): string {
@@ -44,12 +65,16 @@ export function discoveredCount(ch: ChannelInfo | null | undefined): number {
 // failed or timeout.
 export function discoveryLabel(ch: ChannelInfo | null | undefined): string {
   if (!ch || ch.status !== 'running') return '\u2014';
-  const state = ch.discovery || 'idle';
-  if (state === 'searching') return 'searching';
-  if (state === 'ready') return 'ready';
-  if (state === 'failed') return 'failed';
-  if (state === 'timeout') return 'timeout';
-  return 'idle';
+  return discoveryStateLabel(ch.discovery || 'idle');
+}
+
+// The name of a state of the DHT lookup.
+function discoveryStateLabel(state: string): string {
+  if (state === 'searching') return t('discovery.label.searching');
+  if (state === 'ready') return t('discovery.label.ready');
+  if (state === 'failed') return t('discovery.label.failed');
+  if (state === 'timeout') return t('discovery.label.timeout');
+  return t('discovery.label.idle');
 }
 
 // A hint on the card when the channel runs but nobody was found. The text
@@ -62,28 +87,36 @@ export function discoveryNote(ch: ChannelInfo | null | undefined): string {
   const state = ch.discovery || 'idle';
   const refreshes = Number(ch.discoveryRefreshes) || 0;
   const error = ch.discoveryError ? String(ch.discoveryError) : '';
-  const again = refreshes > 0 ? ' The DHT lookup was repeated ' + refreshes + ' time(s).' : '';
+  const again = refreshes > 0 ? t('discovery.note.again', { times: refreshes }) : '';
   if (peers > 0) {
     if (!error && state !== 'failed') return '';
-    return 'Connected to ' + peers + ' peer(s), but the DHT lookup failed' + (error ? ': ' + error : '.') + again;
+    return joinSentences([
+      error
+        ? t('discovery.note.connectedFailedWithError', { peers, error })
+        : t('discovery.note.connectedFailed', { peers }),
+      again,
+    ]);
   }
   if (error) {
-    return 'No peers found yet - the DHT lookup failed: ' + error + again;
+    return joinSentences([t('discovery.note.noPeersWithError', { error }), again]);
   }
   if (found > 0) {
-    return 'The DHT found ' + found + ' peer(s), but none of them is connected yet (lookup: ' + state + ').' + again;
+    return joinSentences([
+      t('discovery.note.foundNone', { found, state: discoveryStateLabel(state) }),
+      again,
+    ]);
   }
   if (state === 'searching') {
-    return 'No peers found yet - the DHT lookup is still running.' + again;
+    return joinSentences([t('discovery.note.searching'), again]);
   }
   if (state === 'timeout') {
-    return 'No peers found yet - the DHT lookup did not answer in time.' + again;
+    return joinSentences([t('discovery.note.timeout'), again]);
   }
   if (state === 'failed') {
-    return 'No peers found yet - the DHT lookup failed.' + again;
+    return joinSentences([t('discovery.note.failed'), again]);
   }
   if (state === 'idle') {
-    return 'No peers found yet - the channel is waiting for the DHT.' + again;
+    return joinSentences([t('discovery.note.idle'), again]);
   }
-  return 'No peers found yet - the DHT answered, but it found nobody yet.' + again;
+  return joinSentences([t('discovery.note.answeredNobody'), again]);
 }

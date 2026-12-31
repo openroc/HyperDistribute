@@ -13,31 +13,31 @@
     <div class="modal-dialog">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title">Channel Description</h5>
+          <h5 class="modal-title">{{ t('edit.description.title') }}</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <p class="text-muted small mb-2">
-            Channel: <strong>{{ descriptionTarget ? descriptionTarget.name : '' }}</strong>
+            {{ t('edit.description.channel') }}: <strong>{{ descriptionTarget ? descriptionTarget.name : '' }}</strong>
           </p>
-          <label class="form-label" for="descInput">Description</label>
+          <label class="form-label" for="descInput">{{ t('edit.description.label') }}</label>
           <textarea
             id="descInput"
             v-model="descriptionText"
             class="form-control"
             rows="4"
             :maxlength="MAX_DESCRIPTION_LENGTH"
-            placeholder="A short note that tells this channel apart from the others"
+            :placeholder="t('edit.description.placeholder')"
           ></textarea>
           <div class="form-text">{{ descriptionText.length }} / {{ MAX_DESCRIPTION_LENGTH }}</div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-danger" :disabled="savingDescription" @click="clearDescription">
-            Clear
+            {{ t('common.clear') }}
           </button>
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="savingDescription" @click="saveDescription">
-            <span v-if="savingDescription" class="spinner-border spinner-border-sm me-1"></span>Save
+            <span v-if="savingDescription" class="spinner-border spinner-border-sm me-1"></span>{{ t('common.save') }}
           </button>
         </div>
       </div>
@@ -50,31 +50,31 @@
     <div class="modal-dialog">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title">Rename Channel</h5>
+          <h5 class="modal-title">{{ t('edit.rename.title') }}</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <p class="text-muted small mb-2">
-            Channel: <strong>{{ renameTarget ? renameTarget.name : '' }}</strong>
+            {{ t('edit.rename.channel') }}: <strong>{{ renameTarget ? renameTarget.name : '' }}</strong>
           </p>
-          <label class="form-label" for="renameInput">New name</label>
+          <label class="form-label" for="renameInput">{{ t('edit.rename.label') }}</label>
           <input
             id="renameInput"
             v-model="renameText"
             type="text"
             class="form-control"
             maxlength="64"
-            placeholder="The new name of this channel"
+            :placeholder="t('edit.rename.placeholder')"
             @keyup.enter="saveName"
           />
           <div class="form-text">
-            The name is only a label. The channel ID, its storage and its local folder do not change.
+            {{ t('edit.rename.hint') }}
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="savingName" @click="saveName">
-            <span v-if="savingName" class="spinner-border spinner-border-sm me-1"></span>Save
+            <span v-if="savingName" class="spinner-border spinner-border-sm me-1"></span>{{ t('common.save') }}
           </button>
         </div>
       </div>
@@ -88,9 +88,11 @@ import { Modal } from 'bootstrap';
 import { useChannelStore, type ChannelInfo } from '../store/channel';
 import { MAX_DESCRIPTION_LENGTH } from '../lib/format';
 import { errorText, showModalWhenReady, showToast } from '../lib/feedback';
+import { useI18n } from '../lib/i18n';
 
 defineOptions({ name: 'ChannelEditModals' });
 
+const { t } = useI18n();
 const store = useChannelStore();
 
 // The channel whose description is edited and the text of the editor.
@@ -128,10 +130,10 @@ async function saveDescription() {
   savingDescription.value = true;
   try {
     await store.setChannelDescription(target.id, descriptionText.value.trim());
-    showToast('Description saved');
+    showToast(t('toast.descriptionSaved'));
     descModal?.hide();
   } catch (err) {
-    showToast('Failed to save the description: ' + errorText(err), true);
+    showToast(t('toast.descriptionSaveFailed', { error: errorText(err) }), true);
   } finally {
     savingDescription.value = false;
   }
@@ -145,10 +147,10 @@ async function clearDescription() {
   try {
     await store.setChannelDescription(target.id, '');
     descriptionText.value = '';
-    showToast('Description cleared');
+    showToast(t('toast.descriptionCleared'));
     descModal?.hide();
   } catch (err) {
-    showToast('Failed to clear the description: ' + errorText(err), true);
+    showToast(t('toast.descriptionClearFailed', { error: errorText(err) }), true);
   } finally {
     savingDescription.value = false;
   }
@@ -174,16 +176,16 @@ async function saveName() {
   if (!target) return;
   const name = renameText.value.trim();
   if (!name) {
-    showToast('The name must not be empty', true);
+    showToast(t('toast.nameMustNotBeEmpty'), true);
     return;
   }
   savingName.value = true;
   try {
     await store.setChannelName(target.id, name);
-    showToast('Channel renamed');
+    showToast(t('toast.renamed'));
     renameModal?.hide();
   } catch (err) {
-    showToast('Failed to rename the channel: ' + errorText(err), true);
+    showToast(t('toast.renameFailed', { error: errorText(err) }), true);
   } finally {
     savingName.value = false;
   }

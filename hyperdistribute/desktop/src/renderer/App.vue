@@ -7,15 +7,16 @@
           HyperDistribute
         </a>
         <div class="navbar-nav ms-auto d-flex flex-row align-items-center" style="-webkit-app-region: no-drag">
-          <router-link class="nav-link me-3" to="/">Channels</router-link>
-          <router-link class="nav-link me-3" to="/about">About</router-link>
-          <button class="btn btn-link text-white p-1" @click="minimizeWindow" title="Minimize">
+          <router-link class="nav-link me-3" to="/">{{ t('app.nav.channels') }}</router-link>
+          <router-link class="nav-link me-3" to="/about">{{ t('app.nav.about') }}</router-link>
+          <router-link class="nav-link me-3" to="/settings">{{ t('app.nav.settings') }}</router-link>
+          <button class="btn btn-link text-white p-1" @click="minimizeWindow" :title="t('app.window.minimize')">
             <i class="bi bi-dash"></i>
           </button>
-          <button class="btn btn-link text-white p-1" @click="maximizeWindow" title="Maximize">
+          <button class="btn btn-link text-white p-1" @click="maximizeWindow" :title="t('app.window.maximize')">
             <i class="bi bi-square"></i>
           </button>
-          <button class="btn btn-link text-white p-1" @click="closeWindow" title="Close">
+          <button class="btn btn-link text-white p-1" @click="closeWindow" :title="t('app.window.close')">
             <i class="bi bi-x-lg"></i>
           </button>
         </div>
@@ -41,6 +42,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import appIcon from './assets/icon.png';
+import { useI18n } from './lib/i18n';
+
+const { t } = useI18n();
 
 const mainEl = ref<HTMLElement | null>(null);
 const scrollVisible = ref(false);

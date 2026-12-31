@@ -13,31 +13,31 @@
     <div class="modal-dialog">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title">Create Channel</h5>
+          <h5 class="modal-title">{{ t('form.create.title') }}</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <div class="mb-3">
-            <label class="form-label">Channel Name</label>
-            <input v-model="newChannel.name" type="text" class="form-control" placeholder="my-channel">
+            <label class="form-label">{{ t('form.create.name') }}</label>
+            <input v-model="newChannel.name" type="text" class="form-control" :placeholder="t('form.create.namePlaceholder')">
           </div>
           <div class="mb-3">
-            <label class="form-label">Description</label>
-            <input v-model="newChannel.description" type="text" class="form-control" :maxlength="MAX_DESCRIPTION_LENGTH" placeholder="Optional - a short note that tells this channel apart">
+            <label class="form-label">{{ t('form.create.description') }}</label>
+            <input v-model="newChannel.description" type="text" class="form-control" :maxlength="MAX_DESCRIPTION_LENGTH" :placeholder="t('form.create.descriptionPlaceholder')">
           </div>
           <div class="mb-3">
-            <label class="form-label">Local Data Folder</label>
+            <label class="form-label">{{ t('form.create.folder') }}</label>
             <div class="input-group">
-              <input v-model="newChannel.localDataFolder" type="text" class="form-control" placeholder="Leave empty for default or click Browse">
-              <button class="btn btn-outline-secondary" type="button" @click="browseFolder('create')" title="Browse">
+              <input v-model="newChannel.localDataFolder" type="text" class="form-control" :placeholder="t('form.create.folderPlaceholder')">
+              <button class="btn btn-outline-secondary" type="button" @click="browseFolder('create')" :title="t('common.browse')">
                 <i class="bi bi-folder2-open"></i>
               </button>
             </div>
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button type="button" class="btn btn-primary" @click="createChannel">Create</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.cancel') }}</button>
+          <button type="button" class="btn btn-primary" @click="createChannel">{{ t('common.create') }}</button>
         </div>
       </div>
     </div>
@@ -48,31 +48,31 @@
     <div class="modal-dialog">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title">Join Channel</h5>
+          <h5 class="modal-title">{{ t('form.join.title') }}</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <div class="mb-3">
-            <label class="form-label">Channel ID</label>
-            <input v-model="joinChannelId" type="text" class="form-control" placeholder="asd8fua9sdfadf...">
+            <label class="form-label">{{ t('form.join.id') }}</label>
+            <input v-model="joinChannelId" type="text" class="form-control" :placeholder="t('form.join.idPlaceholder')">
           </div>
           <div class="mb-3">
-            <label class="form-label">Description</label>
-            <input v-model="joinDescription" type="text" class="form-control" :maxlength="MAX_DESCRIPTION_LENGTH" placeholder="Optional - a short note that tells this channel apart">
+            <label class="form-label">{{ t('form.join.description') }}</label>
+            <input v-model="joinDescription" type="text" class="form-control" :maxlength="MAX_DESCRIPTION_LENGTH" :placeholder="t('form.join.descriptionPlaceholder')">
           </div>
           <div class="mb-3">
-            <label class="form-label">Local Data Folder</label>
+            <label class="form-label">{{ t('form.join.folder') }}</label>
             <div class="input-group">
-              <input v-model="joinLocalFolder" type="text" class="form-control" placeholder="Directory for synchronized data">
-              <button class="btn btn-outline-secondary" type="button" @click="browseFolder('join')" title="Browse">
+              <input v-model="joinLocalFolder" type="text" class="form-control" :placeholder="t('form.join.folderPlaceholder')">
+              <button class="btn btn-outline-secondary" type="button" @click="browseFolder('join')" :title="t('common.browse')">
                 <i class="bi bi-folder2-open"></i>
               </button>
             </div>
           </div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button type="button" class="btn btn-primary" @click="joinChannel">Join</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.cancel') }}</button>
+          <button type="button" class="btn btn-primary" @click="joinChannel">{{ t('common.join') }}</button>
         </div>
       </div>
     </div>
@@ -85,9 +85,11 @@ import { useChannelStore } from '../store/channel';
 import { IPC_CHANNELS } from '../lib/api';
 import { MAX_DESCRIPTION_LENGTH } from '../lib/format';
 import { errorText, showToast } from '../lib/feedback';
+import { useI18n } from '../lib/i18n';
 
 defineOptions({ name: 'ChannelFormModals' });
 
+const { t } = useI18n();
 const store = useChannelStore();
 
 const newChannel = ref({ name: '', localDataFolder: '', description: '' });
@@ -109,13 +111,13 @@ async function browseFolder(mode: 'create' | 'join') {
       }
     }
   } catch (err) {
-    showToast('Failed to select folder: ' + err, true);
+    showToast(t('toast.selectFolderFailed', { error: String(err) }), true);
   }
 }
 
 async function createChannel() {
   if (!newChannel.value.name.trim()) {
-    showToast('Channel name is required', true);
+    showToast(t('toast.nameRequired'), true);
     return;
   }
   try {
@@ -124,19 +126,19 @@ async function createChannel() {
       newChannel.value.localDataFolder || undefined,
       newChannel.value.description.trim() || undefined
     );
-    showToast('Channel created successfully!');
+    showToast(t('toast.created'));
     // Only close this dialog - a global "click every dismiss button" would also
     // close the channel info dialog that happens to be open.
     (document.querySelector('#createModal [data-bs-dismiss="modal"]') as HTMLElement | null)?.click();
     newChannel.value = { name: '', localDataFolder: '', description: '' };
   } catch (err) {
-    showToast('Failed to create channel: ' + errorText(err), true);
+    showToast(t('toast.createFailed', { error: errorText(err) }), true);
   }
 }
 
 async function joinChannel() {
   if (!joinChannelId.value.trim() || !joinLocalFolder.value.trim()) {
-    showToast('Channel ID and Local Folder are required', true);
+    showToast(t('toast.idAndFolderRequired'), true);
     return;
   }
   try {
@@ -145,13 +147,13 @@ async function joinChannel() {
       joinLocalFolder.value,
       joinDescription.value.trim() || undefined
     );
-    showToast('Channel joined successfully!');
+    showToast(t('toast.joined'));
     (document.querySelector('#joinModal [data-bs-dismiss="modal"]') as HTMLElement | null)?.click();
     joinChannelId.value = '';
     joinLocalFolder.value = '';
     joinDescription.value = '';
   } catch (err) {
-    showToast('Failed to join channel: ' + errorText(err), true);
+    showToast(t('toast.joinFailed', { error: errorText(err) }), true);
   }
 }
 </script>

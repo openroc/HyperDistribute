@@ -15,22 +15,22 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header">
-          <h5 class="modal-title">Version History</h5>
+          <h5 class="modal-title">{{ t('history.title') }}</h5>
           <span v-if="historyTarget" class="text-muted small ms-2">{{ historyTarget.name }}</span>
-          <span v-if="historyCurrentVersion" class="badge bg-info ms-2">current: v{{ historyCurrentVersion }}</span>
+          <span v-if="historyCurrentVersion" class="badge bg-info ms-2">{{ t('history.current', { version: historyCurrentVersion }) }}</span>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
         <div class="modal-body">
           <div v-if="historyLoading" class="text-center py-4 text-muted">
             <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
-            Reading the version history...
+            {{ t('history.loading') }}
           </div>
           <div v-else-if="historyError" class="alert alert-danger mb-0">{{ historyError }}</div>
           <div v-else class="row g-3">
             <div class="col-md-5">
-              <h6 class="text-muted small text-uppercase mb-2">Versions</h6>
+              <h6 class="text-muted small text-uppercase mb-2">{{ t('history.versions') }}</h6>
               <div v-if="historyOlder" class="text-muted small mb-2">
-                Older versions exist that are not shown. The history shows the last {{ historyLimit }} versions.
+                {{ t('history.older', { limit: historyLimit }) }}
               </div>
               <div class="list-group version-list">
                 <button
@@ -44,65 +44,66 @@
                 >
                   <div class="d-flex align-items-center gap-2">
                     <strong>v{{ v.version }}</strong>
-                    <span v-if="v.isCurrent" class="badge bg-success">current</span>
-                    <span class="ms-auto text-muted small">{{ v.fileCount }} files</span>
+                    <span v-if="v.isCurrent" class="badge bg-success">{{ t('history.currentBadge') }}</span>
+                    <span class="ms-auto text-muted small">{{ t('history.files', { count: v.fileCount }) }}</span>
                   </div>
                   <div class="small mt-1">
-                    <span v-if="v.added.length" class="text-success">+{{ v.added.length }} added</span>
-                    <span v-if="v.removed.length" class="text-danger ms-2">-{{ v.removed.length }} removed</span>
-                    <span v-if="v.changed.length" class="text-warning ms-2">{{ v.changed.length }} changed</span>
-                    <span v-if="!v.added.length && !v.removed.length && !v.changed.length" class="text-muted">no change</span>
+                    <span v-if="v.added.length" class="text-success">{{ t('history.added', { count: v.added.length }) }}</span>
+                    <span v-if="v.removed.length" class="text-danger ms-2">{{ t('history.removed', { count: v.removed.length }) }}</span>
+                    <span v-if="v.changed.length" class="text-warning ms-2">{{ t('history.changed', { count: v.changed.length }) }}</span>
+                    <span v-if="!v.added.length && !v.removed.length && !v.changed.length" class="text-muted">{{ t('history.noChange') }}</span>
                   </div>
                 </button>
               </div>
             </div>
             <div class="col-md-7">
               <h6 class="text-muted small text-uppercase mb-2">
-                Version <span v-if="historySelected">v{{ historySelected }}</span>
+                {{ t('history.version') }} <span v-if="historySelected">v{{ historySelected }}</span>
               </h6>
               <div v-if="historyPreviewLoading" class="text-muted small">
                 <div class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></div>
-                Reading the version...
+                {{ t('history.previewLoading') }}
               </div>
               <div v-else-if="historyPreviewError" class="alert alert-danger">{{ historyPreviewError }}</div>
               <div v-else-if="historyPreview" class="history-preview">
                 <p class="small mb-2">
-                  <strong>{{ historyPreview.fileCount }}</strong> files in this version.
+                  <strong>{{ t('history.previewFilesCount', { count: historyPreview.fileCount }) }}</strong>
+                  {{ t('history.previewFiles') }}
                   <span class="text-muted">
-                    The channel is currently at version {{ historyPreview.currentVersion }}.
+                    {{ t('history.currentAt', { version: historyPreview.currentVersion }) }}
                   </span>
                 </p>
 
                 <div v-if="historyPreview.removed.length" class="mb-2">
-                  <div class="small fw-semibold text-danger">Gone after the rollback ({{ historyPreview.removed.length }})</div>
+                  <div class="small fw-semibold text-danger">{{ t('history.gone', { count: historyPreview.removed.length }) }}</div>
                   <ul class="list-unstyled small mb-0 history-files">
                     <li v-for="f in historyPreview.removed" :key="'r' + f">{{ f }}</li>
                   </ul>
                 </div>
 
                 <div v-if="historyPreview.restored.length" class="mb-2">
-                  <div class="small fw-semibold text-success">Back with the rollback ({{ historyPreview.restored.length }})</div>
+                  <div class="small fw-semibold text-success">{{ t('history.back', { count: historyPreview.restored.length }) }}</div>
                   <ul class="list-unstyled small mb-0 history-files">
                     <li v-for="f in historyPreview.restored" :key="'s' + f">{{ f }}</li>
                   </ul>
                 </div>
 
                 <div v-if="historyPreview.reverted.length" class="mb-2">
-                  <div class="small fw-semibold text-warning">Older content again ({{ historyPreview.reverted.length }})</div>
+                  <div class="small fw-semibold text-warning">{{ t('history.olderContent', { count: historyPreview.reverted.length }) }}</div>
                   <ul class="list-unstyled small mb-0 history-files">
                     <li v-for="f in historyPreview.reverted" :key="'c' + f">{{ f }}</li>
                   </ul>
                 </div>
 
                 <div v-if="historyPreview.localOnly.length" class="mb-2">
-                  <div class="small fw-semibold text-secondary">Only in the local folder, deleted as well ({{ historyPreview.localOnly.length }})</div>
+                  <div class="small fw-semibold text-secondary">{{ t('history.localOnly', { count: historyPreview.localOnly.length }) }}</div>
                   <ul class="list-unstyled small mb-0 history-files">
                     <li v-for="f in historyPreview.localOnly" :key="'l' + f">{{ f }}</li>
                   </ul>
                 </div>
 
                 <div v-if="historyPreview.files.length" class="mb-2">
-                  <div class="small fw-semibold">Files of this version ({{ historyPreview.files.length }})</div>
+                  <div class="small fw-semibold">{{ t('history.filesOfVersion', { count: historyPreview.files.length }) }}</div>
                   <ul class="list-unstyled small mb-0 history-files">
                     <li v-for="f in historyPreview.files" :key="'f' + f">{{ f }}</li>
                   </ul>
@@ -114,9 +115,9 @@
         <div class="modal-footer">
           <span class="text-danger small me-auto">
             <i class="bi bi-exclamation-triangle"></i>
-            A rollback is not a cleanup: everything written after the chosen version is gone for everyone.
+            {{ t('history.rollbackWarning') }}
           </span>
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.close') }}</button>
           <button
             type="button"
             class="btn btn-danger"
@@ -124,7 +125,7 @@
             @click="confirmTruncate"
           >
             <span v-if="truncating" class="spinner-border spinner-border-sm me-1"></span>
-            Roll back to v{{ historySelected || '?' }}
+            {{ t('history.rollbackTo', { version: historySelected || '?' }) }}
           </button>
         </div>
       </div>
@@ -137,9 +138,11 @@ import { computed, ref } from 'vue';
 import { Modal } from 'bootstrap';
 import { useChannelStore, type ChannelInfo, type ChannelVersion, type TruncatePreview } from '../store/channel';
 import { confirmAction, confirmDialogOpen, errorText, showModalWhenReady, showToast } from '../lib/feedback';
+import { useI18n } from '../lib/i18n';
 
 defineOptions({ name: 'ChannelHistoryModal' });
 
+const { t } = useI18n();
 const store = useChannelStore();
 
 // The version history of the channel that is shown.
@@ -199,7 +202,7 @@ async function open(ch: ChannelInfo, preselect = true) {
   try {
     const result = await store.getChannelVersions(ch.id);
     if (!result || result.ok !== true) {
-      historyError.value = (result && result.error) || 'The version history could not be read.';
+      historyError.value = (result && result.error) || t('history.error.read');
       return;
     }
     historyVersions.value = result.versions || [];
@@ -239,7 +242,7 @@ async function selectVersion(version: number) {
     const preview = await store.previewChannelTruncate(target.id, version);
     if (request !== historyPreviewRequest.value) return;
     if (!preview || preview.ok !== true) {
-      historyPreviewError.value = (preview && preview.error) || 'The version could not be read.';
+      historyPreviewError.value = (preview && preview.error) || t('history.error.readVersion');
       return;
     }
     historyPreview.value = preview;
@@ -270,14 +273,15 @@ async function confirmTruncate() {
   const localOnly = preview ? preview.localOnly.length : 0;
 
   confirmAction(
-    'Roll the channel back',
-    `Roll channel "${target.name}" back to version ${version}?\n\n` +
-      `Everything that was written after version ${version} is gone - for this device and for every reader of the channel. ` +
-      `It cannot be undone.\n\n` +
-      `Removed: ${removed} file(s)\n` +
-      `Back: ${restored} file(s)\n` +
-      `Older content again: ${reverted} file(s)` +
-      (localOnly ? `\nOnly in the local folder, deleted as well: ${localOnly} file(s)` : ''),
+    t('confirm.rollback.title'),
+    t('confirm.rollback.body', {
+      name: target.name,
+      version,
+      removed,
+      restored,
+      reverted,
+    }) +
+      (localOnly ? `\n${t('confirm.rollback.bodyLocalOnly', { count: localOnly })}` : ''),
     async () => {
       if (truncating.value) return;
       truncating.value = true;
@@ -289,8 +293,9 @@ async function confirmTruncate() {
         // they belong to the rollback and must be counted.
         const localOnlyCount = result && result.localOnly ? result.localOnly.length : 0;
         showToast(
-          `Channel rolled back to version ${version}` +
-          (removedCount + localOnlyCount ? ` - ${removedCount + localOnlyCount} file(s) removed` : '')
+          removedCount + localOnlyCount
+            ? t('toast.rolledBackFiles', { version, count: removedCount + localOnlyCount })
+            : t('toast.rolledBack', { version })
         );
         // A problem that does not stop the rollback is shown as well - the
         // rollback itself worked.
@@ -301,14 +306,14 @@ async function confirmTruncate() {
         // version is selected: a rollback must never be armed by itself.
         await open(target, false);
       } catch (err) {
-        showToast('Rollback failed: ' + errorText(err), true);
+        showToast(t('toast.rollbackFailed', { error: errorText(err) }), true);
       } finally {
         truncating.value = false;
       }
     },
     undefined,
     undefined,
-    'Roll back'
+    t('confirm.rollback.label')
   );
 }
 

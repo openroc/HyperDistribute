@@ -9,6 +9,7 @@
 
 import { computed, ref } from 'vue';
 import { Modal, Toast } from 'bootstrap';
+import { t } from './i18n';
 
 // The toast of the page. The markup lives in the view, the text is put
 // into it from here.
@@ -30,7 +31,7 @@ export function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === 'string') return err;
   const text = String(err ?? '').trim();
-  return text && text !== '[object Object]' ? text : 'Unknown error';
+  return text && text !== '[object Object]' ? text : t('common.unknownError');
 }
 
 // Escapes the text that is put into the markup of a dialog.
@@ -45,9 +46,9 @@ export async function copyToClipboard(text: string, label: string): Promise<void
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
-    showToast(`${label} copied to the clipboard`);
+    showToast(t('toast.copied', { label }));
   } catch (err) {
-    showToast('Could not copy: ' + ((err as Error)?.message || err), true);
+    showToast(t('toast.couldNotCopy', { error: String((err as Error)?.message || err) }), true);
   }
 }
 
@@ -80,7 +81,7 @@ export function confirmAction(
   onConfirm: () => void,
   onConfirmAlt?: () => void,
   altLabel?: string,
-  confirmLabel = 'Confirm'
+  confirmLabel = t('common.confirm')
 ): void {
   const safeTitle = escapeHtml(title);
   // Newlines are kept as line breaks - without them the whole message would
@@ -104,7 +105,7 @@ export function confirmAction(
             <p>${safeMessage}</p>
           </div>
           <div class="modal-footer">
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">${escapeHtml(t('common.cancel'))}</button>
             ${altButton}
             <button type="button" class="btn btn-danger" id="${modalId}-yes">${safeConfirmLabel}</button>
           </div>

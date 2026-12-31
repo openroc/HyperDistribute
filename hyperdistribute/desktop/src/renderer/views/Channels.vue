@@ -26,15 +26,15 @@
     <!-- Page header -->
     <header class="home-head">
       <div class="home-head-text">
-        <h2 class="home-title">Channels</h2>
-        <p class="home-sub">Peer-to-peer channels that are synchronized on this device</p>
+        <h2 class="home-title">{{ t('home.title') }}</h2>
+        <p class="home-sub">{{ t('home.subtitle') }}</p>
       </div>
       <div class="home-actions">
         <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
-          <i class="bi bi-plus-circle"></i> Create Channel
+          <i class="bi bi-plus-circle"></i> {{ t('home.create') }}
         </button>
         <button class="btn btn-outline-light" data-bs-toggle="modal" data-bs-target="#joinModal">
-          <i class="bi bi-box-arrow-in-right"></i> Join Channel
+          <i class="bi bi-box-arrow-in-right"></i> {{ t('home.join') }}
         </button>
       </div>
     </header>
@@ -43,19 +43,19 @@
          renderer, the backend contract stays untouched. -->
     <section class="home-stats">
       <div class="home-stat">
-        <span class="home-stat-label"><i class="bi bi-collection"></i> Channels</span>
+        <span class="home-stat-label"><i class="bi bi-collection"></i> {{ t('home.stat.channels') }}</span>
         <strong class="home-stat-value">{{ store.channels.length }}</strong>
       </div>
       <div class="home-stat">
-        <span class="home-stat-label"><i class="bi bi-broadcast"></i> Running</span>
+        <span class="home-stat-label"><i class="bi bi-broadcast"></i> {{ t('home.stat.running') }}</span>
         <strong class="home-stat-value">{{ runningCount }}</strong>
       </div>
       <div class="home-stat">
-        <span class="home-stat-label"><i class="bi bi-cloud-arrow-up"></i> Writers</span>
+        <span class="home-stat-label"><i class="bi bi-cloud-arrow-up"></i> {{ t('home.stat.writers') }}</span>
         <strong class="home-stat-value">{{ writerCount }}</strong>
       </div>
       <div class="home-stat">
-        <span class="home-stat-label"><i class="bi bi-cloud-arrow-down"></i> Readers</span>
+        <span class="home-stat-label"><i class="bi bi-cloud-arrow-down"></i> {{ t('home.stat.readers') }}</span>
         <strong class="home-stat-value">{{ readerCount }}</strong>
       </div>
     </section>
@@ -93,14 +93,14 @@
     <!-- Nothing to show yet -->
     <section v-else class="home-empty">
       <div class="home-empty-icon"><i class="bi bi-hdd-network"></i></div>
-      <h3>No channels yet</h3>
-      <p class="text-muted">Create a channel to share a local folder, or join an existing one with its channel ID.</p>
+      <h3>{{ t('home.empty.title') }}</h3>
+      <p class="text-muted">{{ t('home.empty.text') }}</p>
       <div class="home-empty-actions">
         <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createModal">
-          <i class="bi bi-plus-circle"></i> Create Channel
+          <i class="bi bi-plus-circle"></i> {{ t('home.create') }}
         </button>
         <button class="btn btn-outline-light" data-bs-toggle="modal" data-bs-target="#joinModal">
-          <i class="bi bi-box-arrow-in-right"></i> Join Channel
+          <i class="bi bi-box-arrow-in-right"></i> {{ t('home.join') }}
         </button>
       </div>
     </section>
@@ -121,6 +121,9 @@ import ChannelEditModals from '../components/ChannelEditModals.vue';
 import ChannelHistoryModal from '../components/ChannelHistoryModal.vue';
 import ChannelInfoModal from '../components/ChannelInfoModal.vue';
 import { confirmAction, copyToClipboard, errorText, removeOpenConfirmModals, showToast } from '../lib/feedback';
+import { useI18n } from '../lib/i18n';
+
+const { t } = useI18n();
 
 const store = useChannelStore();
 
@@ -140,13 +143,13 @@ const runningCount = computed(() => store.channels.filter((ch) => ch.status === 
 const channelGroups = computed(() => [
   {
     key: 'writer',
-    title: 'Writer channels',
+    title: t('home.group.writer'),
     icon: 'bi-cloud-arrow-up',
     channels: store.channels.filter((ch) => ch.role === 'writer'),
   },
   {
     key: 'reader',
-    title: 'Reader channels',
+    title: t('home.group.reader'),
     icon: 'bi-cloud-arrow-down',
     channels: store.channels.filter((ch) => ch.role !== 'writer'),
   },
@@ -174,7 +177,7 @@ async function startChannel(ch: ChannelInfo) {
   try {
     await store.startChannel(ch.id);
   } catch (err) {
-    showToast(`Failed to start channel: ${errorText(err)}`, true);
+    showToast(t('toast.startFailed', { error: errorText(err) }), true);
   }
 }
 
@@ -182,7 +185,7 @@ async function stopChannel(ch: ChannelInfo) {
   try {
     await store.stopChannel(ch.id);
   } catch (err) {
-    showToast(`Failed to stop channel: ${errorText(err)}`, true);
+    showToast(t('toast.stopFailed', { error: errorText(err) }), true);
   }
 }
 
@@ -190,12 +193,12 @@ function confirmLeave(ch: ChannelInfo) {
   // Leaving removes the channel from this machine. The user decides whether
   // the local copy of the content is kept or deleted.
   confirmAction(
-    'Leave Channel',
-    `Leave channel "${ch.name}"?\nThe channel is removed from this machine. The local copy of the content can be kept or deleted.`,
+    t('confirm.leave.title'),
+    t('confirm.leave.body', { name: ch.name }),
     () => leaveChannel(ch, false),
     () => leaveChannel(ch, true),
-    'Delete local data',
-    'Keep local data'
+    t('confirm.leave.deleteLocalData'),
+    t('confirm.leave.keepLocalData')
   );
 }
 
@@ -204,28 +207,28 @@ async function leaveChannel(ch: ChannelInfo, deleteLocalData: boolean) {
     await store.leaveChannel(ch.id, deleteLocalData);
     showToast(
       deleteLocalData
-        ? `Left channel "${ch.name}" - the local data was deleted`
-        : `Left channel "${ch.name}" - the local data was kept`
+        ? t('toast.leftDeleted', { name: ch.name })
+        : t('toast.leftKept', { name: ch.name })
     );
   } catch (err) {
-    showToast('Failed to leave channel: ' + errorText(err), true);
+    showToast(t('toast.leaveFailed', { error: errorText(err) }), true);
   }
 }
 
 function confirmDelete(ch: ChannelInfo) {
-  confirmAction('Delete Channel', `Delete channel "${ch.name}"?\nThis will remove all hyperdrive storage data.`, async () => {
+  confirmAction(t('confirm.delete.title'), t('confirm.delete.body', { name: ch.name }), async () => {
     try {
       await store.deleteChannel(ch.id);
-      showToast(`Deleted channel "${ch.name}"`);
+      showToast(t('toast.deleted', { name: ch.name }));
     } catch (err) {
-      showToast('Failed to delete channel: ' + errorText(err), true);
+      showToast(t('toast.deleteFailed', { error: errorText(err) }), true);
     }
   });
 }
 
 // Puts the id of a channel on the clipboard.
 function copyId(ch: ChannelInfo) {
-  copyToClipboard(ch.id, 'Channel ID');
+  copyToClipboard(ch.id, t('common.channelId'));
 }
 
 // Opens the editor of the description of a channel.

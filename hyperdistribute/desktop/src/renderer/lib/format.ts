@@ -6,6 +6,11 @@
 // so they live here instead of being copied into every component that shows
 // a number. Nothing in this file touches the DOM - every function only
 // looks at its argument and returns a string.
+//
+// The duration is translated: it reads the current language of the interface,
+// so the text follows the language the user has chosen.
+
+import { t } from './i18n';
 
 // The longest description a channel may carry.
 export const MAX_DESCRIPTION_LENGTH = 500;
@@ -32,8 +37,8 @@ export function formatBytes(bytes: number | null | undefined): string {
 export function formatUptime(minutes: number | null | undefined): string {
   const m = Number(minutes) || 0;
   if (m <= 0) return '—';
-  if (m < 60) return m + ' min';
+  if (m < 60) return t('format.minutes', { value: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return h + ' h ' + (m % 60) + ' min';
-  return Math.floor(h / 24) + ' d ' + (h % 24) + ' h';
+  if (h < 24) return t('format.hours', { value: h, rest: m % 60 });
+  return t('format.days', { value: Math.floor(h / 24), rest: h % 24 });
 }

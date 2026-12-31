@@ -10,7 +10,7 @@
         <div class="about-brand-text">
           <h2 class="about-title">HyperDistribute</h2>
           <p class="about-sub">
-            {{ info.description || 'Peer-to-peer channels that are synchronized on this device' }}
+            {{ info.description || t('about.subtitle') }}
           </p>
         </div>
       </div>
@@ -21,19 +21,19 @@
     <section class="about-card">
       <div class="about-card-title">
         <i class="bi bi-info-circle"></i>
-        Version information
+        {{ t('about.versionInfo') }}
       </div>
       <div class="about-facts">
         <div class="about-fact">
-          <span class="about-fact-label">Version</span>
+          <span class="about-fact-label">{{ t('about.version') }}</span>
           <span class="about-fact-value">{{ info.version || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">License</span>
+          <span class="about-fact-label">{{ t('about.license') }}</span>
           <span class="about-fact-value">{{ info.license || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">Author</span>
+          <span class="about-fact-label">{{ t('about.author') }}</span>
           <span class="about-fact-value">{{ info.author || '—' }}</span>
         </div>
       </div>
@@ -43,13 +43,13 @@
     <section class="about-card">
       <div class="about-card-title">
         <i class="bi bi-stars"></i>
-        What is new in v{{ info.version || '—' }}
+        {{ t('about.new', { version: info.version || '—' }) }}
       </div>
       <ul class="about-list">
-        <li>The About page shows the version, the license and the author of the build that is running.</li>
-        <li>The author is openroc - the same name in the repository and in the package manifests.</li>
-        <li>The license is Apache-2.0, matching the LICENSE file at the root of the repository.</li>
-        <li>The full license text ships with the installer and with the portable zip.</li>
+        <li>{{ t('about.newItem1') }}</li>
+        <li>{{ t('about.newItem2') }}</li>
+        <li>{{ t('about.newItem3') }}</li>
+        <li>{{ t('about.newItem4') }}</li>
       </ul>
     </section>
 
@@ -57,27 +57,27 @@
     <section class="about-card">
       <div class="about-card-title">
         <i class="bi bi-cpu"></i>
-        Runtime
+        {{ t('about.runtime') }}
       </div>
       <div class="about-facts">
         <div class="about-fact">
-          <span class="about-fact-label">Electron</span>
+          <span class="about-fact-label">{{ t('about.electron') }}</span>
           <span class="about-fact-value">{{ info.electron || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">Chromium</span>
+          <span class="about-fact-label">{{ t('about.chromium') }}</span>
           <span class="about-fact-value">{{ info.chrome || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">Node.js</span>
+          <span class="about-fact-label">{{ t('about.node') }}</span>
           <span class="about-fact-value">{{ info.node || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">Platform</span>
+          <span class="about-fact-label">{{ t('about.platform') }}</span>
           <span class="about-fact-value">{{ info.platform || '—' }}</span>
         </div>
         <div class="about-fact">
-          <span class="about-fact-label">Architecture</span>
+          <span class="about-fact-label">{{ t('about.arch') }}</span>
           <span class="about-fact-value">{{ info.arch || '—' }}</span>
         </div>
       </div>
@@ -89,6 +89,9 @@
 import { onMounted, reactive } from 'vue';
 import appIcon from '../assets/icon.png';
 import { api, type AppVersionInfo } from '../lib/api';
+import { useI18n } from '../lib/i18n';
+
+const { t } = useI18n();
 
 // The version of this build is read from the main process - it is the version
 // of the running application, not a number that is written into the bundle.

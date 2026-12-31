@@ -11,7 +11,7 @@
         type="button"
         class="btn btn-sm btn-link tree-toggle p-0 me-1"
         :aria-expanded="expanded ? 'true' : 'false'"
-        :title="expanded ? 'Collapse' : 'Expand'"
+        :title="expanded ? t('tree.collapse') : t('tree.expand')"
         @click="toggle"
       >
         <i :class="expanded ? 'bi bi-chevron-down' : 'bi bi-chevron-right'"></i>
@@ -22,10 +22,10 @@
       <span class="tree-name text-break" :class="{ 'tree-name-tree': node.isDir }" :title="node.path">{{ node.name }}</span>
 
       <span v-if="node.isDir" class="badge bg-secondary ms-2 tree-count">
-        {{ node.fileCount }} {{ node.fileCount === 1 ? 'file' : 'files' }}
+        {{ node.fileCount === 1 ? t('tree.fileCountOne', { count: node.fileCount }) : t('tree.fileCountMany', { count: node.fileCount }) }}
       </span>
       <span v-if="node.isDir && node.dirCount" class="badge bg-secondary ms-1 tree-count">
-        {{ node.dirCount }} {{ node.dirCount === 1 ? 'folder' : 'folders' }}
+        {{ node.dirCount === 1 ? t('tree.folderCountOne', { count: node.dirCount }) : t('tree.folderCountMany', { count: node.dirCount }) }}
       </span>
 
       <span class="ms-auto text-muted small text-nowrap ms-2">{{ formatBytes(node.isDir ? node.totalSize : node.size) }}</span>
@@ -59,7 +59,7 @@
         @delete="$emit('delete', $event)"
       />
     </ul>
-    <p v-else-if="node.isDir && expanded" class="tree-empty ms-4 mb-0">Empty folder</p>
+    <p v-else-if="node.isDir && expanded" class="tree-empty ms-4 mb-0">{{ t('tree.empty') }}</p>
   </li>
 </template>
 
@@ -67,9 +67,12 @@
 import { computed } from 'vue';
 import type { FileTreeNode } from '../lib/fileTree';
 import { resolveOwnership } from '../lib/fileTree';
+import { useI18n } from '../lib/i18n';
 
 // The component renders itself recursively - the name is needed for that.
 defineOptions({ name: 'ChannelFileTreeNode' });
+
+const { t } = useI18n();
 
 const props = defineProps<{
   node: FileTreeNode;
@@ -109,7 +112,10 @@ function formatBytes(bytes: number | null | undefined) {
 // The tree already carries the ownership of every node - it is calculated
 // once when the tree is built, so no subtree is walked again here.
 function ownershipLabel(node: FileTreeNode): string {
-  return node.ownership || resolveOwnership(node);
+  const state = node.ownership || resolveOwnership(node);
+  if (state === 'shared') return t('tree.ownership.shared');
+  if (state === 'local') return t('tree.ownership.local');
+  return t('tree.ownership.unknown');
 }
 
 function ownershipClass(node: FileTreeNode): string {

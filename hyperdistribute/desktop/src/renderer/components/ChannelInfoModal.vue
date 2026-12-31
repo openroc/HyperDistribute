@@ -15,39 +15,39 @@
             <div class="info-logo"><i class="bi bi-hdd-network"></i></div>
             <div class="min-w-0">
               <div class="d-flex align-items-center gap-2 flex-wrap">
-                <h5 class="modal-title mb-0">Channel Info</h5>
+                <h5 class="modal-title mb-0">{{ t('info.title') }}</h5>
                 <span v-if="channelInfoData" class="fs-6 fw-normal text-muted text-truncate">{{ channelInfoData.name }}</span>
                 <span v-if="channelInfoData" class="badge" :class="channelInfoData.role === 'writer' ? 'bg-success' : 'bg-info'">
-                  {{ channelInfoData.role }}
+                  {{ roleLabel(channelInfoData.role) }}
                 </span>
-                <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ channelInfoData.status }}</span>
+                <span v-if="channelInfoData" class="badge" :class="statusClass(channelInfoData.status)">{{ statusLabel(channelInfoData.status) }}</span>
               </div>
-              <div class="text-muted small">Hyperdrive channel</div>
+              <div class="text-muted small">{{ t('info.subtitle') }}</div>
             </div>
           </div>
           <div v-if="channelInfoData" class="info-metrics ms-auto me-3">
             <div class="info-metric">
-              <span>Local size</span>
+              <span>{{ t('info.metric.localSize') }}</span>
               <strong>{{ formatSize(channelInfoData.size) }}</strong>
             </div>
             <div class="info-metric">
-              <span>Uptime</span>
+              <span>{{ t('info.metric.uptime') }}</span>
               <strong>{{ formatUptime(channelInfoData.time) }}</strong>
             </div>
             <div class="info-metric">
-              <span>Drive version</span>
+              <span>{{ t('info.metric.driveVersion') }}</span>
               <strong>{{ channelInfoData.running ? channelInfoData.version : '—' }}</strong>
             </div>
-            <div class="info-metric" title="The peers that are connected to this channel right now.">
-              <span>Peers</span>
+            <div class="info-metric" :title="t('info.peersHint')">
+              <span>{{ t('info.metric.peers') }}</span>
               <strong>{{ channelInfoData.running ? channelInfoData.peers : '—' }}</strong>
             </div>
-            <div class="info-metric" title="The peers the DHT announced for this channel - connected or not.">
-              <span>Discovered</span>
+            <div class="info-metric" :title="t('info.discoveredHint')">
+              <span>{{ t('info.metric.discovered') }}</span>
               <strong>{{ channelInfoData.running ? discoveredCount(channelInfoData) : '—' }}</strong>
             </div>
-            <div class="info-metric" title="The state of the DHT lookup for this channel.">
-              <span>Discovery</span>
+            <div class="info-metric" :title="t('info.discoveryHint')">
+              <span>{{ t('info.metric.discovery') }}</span>
               <strong>{{ discoveryLabel(channelInfoData) }}</strong>
             </div>
           </div>
@@ -63,48 +63,46 @@
             <!-- Left column: the identity of the channel. -->
             <aside class="info-side">
               <section class="info-card">
-                <h6 class="info-card-title"><i class="bi bi-fingerprint"></i> Channel ID</h6>
+                <h6 class="info-card-title"><i class="bi bi-fingerprint"></i> {{ t('info.section.id') }}</h6>
                 <div class="d-flex align-items-start gap-2">
                   <code class="text-break flex-grow-1 info-code">{{ channelInfoData.id }}</code>
-                  <button class="btn btn-sm btn-outline-light text-nowrap" @click="copyToClipboard(channelInfoData.id, 'Channel ID')">
-                    <i class="bi bi-clipboard"></i> Copy ID
+                  <button class="btn btn-sm btn-outline-light text-nowrap" @click="copyToClipboard(channelInfoData.id, t('common.channelId'))">
+                    <i class="bi bi-clipboard"></i> {{ t('card.action.copyId') }}
                   </button>
                 </div>
-                <div class="text-muted small mt-2">Share this ID with the peers that should join this channel.</div>
+                <div class="text-muted small mt-2">{{ t('info.section.idHint') }}</div>
               </section>
 
               <section class="info-card">
-                <h6 class="info-card-title"><i class="bi bi-folder2-open"></i> Local folder <span class="fw-normal text-muted">(this device)</span></h6>
+                <h6 class="info-card-title"><i class="bi bi-folder2-open"></i> {{ t('info.section.localFolder') }} <span class="fw-normal text-muted">{{ t('info.section.localFolderNote') }}</span></h6>
                 <div class="d-flex justify-content-between align-items-center gap-2">
                   <code class="text-break small info-code">{{ channelInfoData.localDataFolder || '—' }}</code>
                   <div class="btn-group btn-group-sm">
-                    <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">Open</button>
-                    <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, 'Folder path')">Copy</button>
+                    <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="openFolder('local')">{{ t('common.open') }}</button>
+                    <button class="btn btn-outline-light" :disabled="!channelInfoData.localDataFolder" @click="copyToClipboard(channelInfoData.localDataFolder, t('common.folderPath'))">{{ t('common.copy') }}</button>
                   </div>
                 </div>
               </section>
 
               <section class="info-card">
-                <h6 class="info-card-title"><i class="bi bi-hdd"></i> Local channel storage <span class="fw-normal text-muted">(copy of the channel data on this device)</span></h6>
+                <h6 class="info-card-title"><i class="bi bi-hdd"></i> {{ t('info.section.storage') }} <span class="fw-normal text-muted">{{ t('info.section.storageNote') }}</span></h6>
                 <div class="d-flex justify-content-between align-items-center gap-2">
                   <code class="text-break small info-code">{{ channelInfoData.storage || '—' }}</code>
                   <div class="btn-group btn-group-sm">
-                    <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="openFolder('storage')">Open</button>
-                    <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, 'Storage path')">Copy</button>
+                    <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="openFolder('storage')">{{ t('common.open') }}</button>
+                    <button class="btn btn-outline-light" :disabled="!channelInfoData.storage" @click="copyToClipboard(channelInfoData.storage, t('common.storagePath'))">{{ t('common.copy') }}</button>
                   </div>
                 </div>
               </section>
 
               <section class="info-card">
-                <h6 class="info-card-title"><i class="bi bi-info-circle"></i> How this channel works</h6>
+                <h6 class="info-card-title"><i class="bi bi-info-circle"></i> {{ t('info.section.how') }}</h6>
                 <p class="text-muted small mb-0">
                   <template v-if="channelInfoData.role === 'writer'">
-                    The writer uploads every file of the local folder into the channel. Deleting a shared file removes it
-                    from the channel - for this device and for every peer that syncs it.
+                    {{ t('info.how.writer') }}
                   </template>
                   <template v-else>
-                    A reader downloads the channel content into the local folder. Local changes are never shared and are
-                    overwritten by the next sync.
+                    {{ t('info.how.reader') }}
                   </template>
                 </p>
               </section>
@@ -117,15 +115,15 @@
                   <div class="info-panel-head">
                     <div class="d-flex align-items-center gap-2 min-w-0">
                       <i class="bi bi-cloud-check info-panel-icon"></i>
-                      <strong class="text-truncate">Shared content (channel drive)</strong>
+                      <strong class="text-truncate">{{ t('info.panel.shared') }}</strong>
                       <span class="badge bg-info">{{ driveCountLabel }}</span>
                     </div>
                     <div class="d-flex gap-2 align-items-center flex-shrink-0">
                       <input v-model="driveFilter" class="form-control form-control-sm info-filter"
-                             placeholder="Filter shared content" aria-label="Filter shared content">
+                             :placeholder="t('info.filter.shared')" :aria-label="t('info.filter.shared')">
                       <div class="btn-group btn-group-sm">
-                        <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, true)">Expand all</button>
-                        <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, false)">Collapse all</button>
+                        <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, true)">{{ t('common.expandAll') }}</button>
+                        <button class="btn btn-outline-secondary" @click="toggleAll(driveTree, driveExpanded, false)">{{ t('common.collapseAll') }}</button>
                       </div>
                     </div>
                   </div>
@@ -142,14 +140,13 @@
                     </ul>
                     <p v-else class="text-muted small mb-0">
                       {{ channelInfoData.driveScanFailed
-                          ? 'The channel drive could not be read completely - the ownership of the local files cannot be shown.'
+                          ? t('info.drive.emptyFailed')
                           : (channelInfoData.driveFileCount === null || channelInfoData.driveFileCount === undefined
-                              ? 'The drive is only available while the channel is running.'
-                              : 'The channel drive is empty.') }}
+                              ? t('info.drive.emptyNotAvailable')
+                              : t('info.drive.empty')) }}
                     </p>
                     <p v-if="channelInfoData.driveFileCountTruncated" class="text-muted small mb-0 mt-1">
-                      Showing the first {{ channelInfoData.driveFiles?.length ?? 0 }} entries of the drive
-                      ({{ channelInfoData.driveFileCount }} files in total).
+                      {{ t('info.drive.truncated', { shown: channelInfoData.driveFiles?.length ?? 0, total: channelInfoData.driveFileCount ?? 0 }) }}
                     </p>
                   </div>
                 </section>
@@ -159,7 +156,7 @@
                   <div class="info-panel-head">
                     <div class="d-flex align-items-center gap-2 min-w-0">
                       <i class="bi bi-folder2-open info-panel-icon"></i>
-                      <strong class="text-truncate">Local files on this device</strong>
+                      <strong class="text-truncate">{{ t('info.panel.local') }}</strong>
                       <span class="badge bg-secondary">{{ localCountLabel }}</span>
                     </div>
                     <div class="d-flex gap-2 align-items-center flex-shrink-0">
@@ -168,13 +165,13 @@
                               :disabled="!canRestoreFromDrive || restoring || confirmDialogOpen"
                               :title="restoreFromDriveHint"
                               @click="confirmRestoreFromDrive">
-                        <i class="bi bi-cloud-arrow-down"></i> Restore from drive
+                        <i class="bi bi-cloud-arrow-down"></i> {{ t('info.restore.button') }}
                       </button>
                       <input v-model="fileFilter" class="form-control form-control-sm info-filter"
-                             placeholder="Filter local files" aria-label="Filter local files">
+                             :placeholder="t('info.filter.local')" :aria-label="t('info.filter.local')">
                       <div class="btn-group btn-group-sm">
-                        <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, true)">Expand all</button>
-                        <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, false)">Collapse all</button>
+                        <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, true)">{{ t('common.expandAll') }}</button>
+                        <button class="btn btn-outline-secondary" @click="toggleAll(localTree, localExpanded, false)">{{ t('common.collapseAll') }}</button>
                       </div>
                     </div>
                   </div>
@@ -194,12 +191,11 @@
                       />
                     </ul>
                     <p v-else class="text-muted small mb-0">
-                      {{ fileFilter ? 'No file matches the filter.' : 'This folder is empty.' }}
+                      {{ fileFilter ? t('info.local.noMatch') : t('info.local.empty') }}
                     </p>
                     <p v-if="channelInfoData.fileCountTruncated" class="text-muted small mb-0 mt-1">
-                      Showing the first {{ channelInfoData.files?.length ?? 0 }} of {{ channelInfoData.fileCount }} entries
-                      ({{ channelInfoData.localFileCount }} files in total).
-                      <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">Load more</button>
+                      {{ t('info.local.truncated', { shown: channelInfoData.files?.length ?? 0, total: channelInfoData.fileCount ?? 0, files: channelInfoData.localFileCount ?? 0 }) }}
+                      <button class="btn btn-link btn-sm p-0 align-baseline" @click="loadMoreFiles">{{ t('common.loadMore') }}</button>
                     </p>
                   </div>
                 </section>
@@ -208,9 +204,9 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" :disabled="infoLoading" @click="refreshChannelInfo">
-            <i class="bi bi-arrow-clockwise"></i> Refresh
+            <i class="bi bi-arrow-clockwise"></i> {{ t('common.refresh') }}
           </button>
-          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ t('common.close') }}</button>
         </div>
       </div>
     </div>
@@ -224,10 +220,13 @@ import { useChannelStore, type ChannelInfo } from '../store/channel';
 import ChannelFileTreeNode from './ChannelFileTreeNode.vue';
 import { buildFileTree, filterTreeEntries, countTree, resolveOwnership, type FileTreeNode } from '../lib/fileTree';
 import { formatSize, formatUptime } from '../lib/format';
-import { discoveredCount, discoveryLabel, statusClass } from '../lib/channelStatus';
+import { discoveredCount, discoveryLabel, roleLabel, statusClass, statusLabel } from '../lib/channelStatus';
 import { confirmAction, confirmDialogOpen, copyToClipboard, errorText, showToast } from '../lib/feedback';
+import { useI18n } from '../lib/i18n';
 
 defineOptions({ name: 'ChannelInfoModal' });
+
+const { t } = useI18n();
 
 const store = useChannelStore();
 
@@ -275,12 +274,15 @@ const driveTree = computed<FileTreeNode[]>(() =>
 // the channel, with a filter they describe what is shown.
 const localCountLabel = computed(() => {
   const info = channelInfoData.value;
-  if (!info) return '0 files';
+  if (!info) return t('info.count.files', { count: 0 });
   const counts = countTree(localTree.value);
   if (fileFilter.value.trim()) {
-    return `${counts.fileCount} of ${info.localFileCount ?? counts.fileCount} files`;
+    return t('info.count.ofFiles', { count: counts.fileCount, total: info.localFileCount ?? counts.fileCount });
   }
-  return `${info.localFileCount ?? counts.fileCount} files, ${info.localDirCount ?? counts.dirCount} folders`;
+  return t('info.count.filesFolders', {
+    files: info.localFileCount ?? counts.fileCount,
+    folders: info.localDirCount ?? counts.dirCount,
+  });
 });
 
 // Only a reader can restore: the writer uploads its local folder into the
@@ -305,25 +307,28 @@ const canRestoreFromDrive = computed(() => {
 
 const restoreFromDriveHint = computed(() => {
   if (!canRestoreFromDrive.value) {
-    return 'The channel drive is only available while the channel is running.';
+    return t('info.restore.hintNotAvailable');
   }
   if (channelNeedsRepair.value) {
-    return 'Puts the local folder of this channel back to the state of the channel drive. The channel waits for this before it writes again.';
+    return t('info.restore.hintRepair');
   }
-  return 'Downloads the shared content of the channel into the local folder of this device.';
+  return t('info.restore.hintDownload');
 });
 
 const driveCountLabel = computed(() => {
   const info = channelInfoData.value;
   if (!info) return '—';
   if (info.driveFileCount === null || info.driveFileCount === undefined) {
-    return info.driveScanFailed ? 'could not be read' : 'drive not available';
+    return info.driveScanFailed ? t('info.count.couldNotRead') : t('info.count.driveUnavailable');
   }
   const counts = countTree(driveTree.value);
   if (driveFilter.value.trim()) {
-    return `${counts.fileCount} of ${info.driveFileCount} files`;
+    return t('info.count.ofFiles', { count: counts.fileCount, total: info.driveFileCount });
   }
-  return `${info.driveFileCount} files, ${info.driveDirCount ?? counts.dirCount} folders`;
+  return t('info.count.filesFolders', {
+    files: info.driveFileCount,
+    folders: info.driveDirCount ?? counts.dirCount,
+  });
 });
 
 // Opens or closes one folder.
@@ -390,21 +395,21 @@ watch(driveTree, (tree) => {
 function deleteHint(node: FileTreeNode): string {
   const role = channelInfoData.value?.role;
   const shared = resolveOwnership(node) === 'shared';
-  const what = node.isDir ? 'folder' : 'file';
+  const what = node.isDir ? t('info.folder') : t('info.file');
   // Deleting a folder removes everything inside it, so the warning has to say so.
-  const inside = node.isDir ? ' and everything inside it' : '';
+  const inside = node.isDir ? t('info.andInside') : '';
   if (role === 'writer' && shared) {
     // A folder is deleted with everything inside it; the peers lose the
     // content, but an empty folder can stay behind in their local copy.
     if (node.isDir) {
-      return `Deletes the folder and everything inside it from the channel - every peer that syncs this channel loses the content as well.`;
+      return t('info.delete.hint.writerFolder');
     }
-    return `Deletes the ${what} from the channel - every peer that syncs this channel loses it as well.`;
+    return t('info.delete.hint.writerFile', { what });
   }
   if (role === 'reader' && shared) {
-    return `Removes only the local copy of the ${what}${inside}. It belongs to the channel and comes back with the next sync.`;
+    return t('info.delete.hint.readerShared', { what, inside });
   }
-  return `Removes only the local copy of the ${what}${inside} on this device.`;
+  return t('info.delete.hint.readerLocal', { what, inside });
 }
 
 // Opens the dialog of a channel and reads its information.
@@ -432,7 +437,7 @@ async function open(ch: ChannelInfo) {
   try {
     await loadChannelInfo(ch.id);
   } catch (err) {
-    infoError.value = 'Could not load the channel information: ' + ((err as Error)?.message || err);
+    infoError.value = t('info.error.load', { error: errorText(err) });
   } finally {
     infoLoading.value = false;
   }
@@ -443,7 +448,7 @@ async function loadChannelInfo(id: string) {
   if (!fullInfo) {
     // The channel does not exist (anymore) - do not open an empty dialog.
     channelInfoData.value = null;
-    infoError.value = 'This channel does not exist any more.';
+    infoError.value = t('info.error.notExist');
     return;
   }
   channelInfoData.value = fullInfo;
@@ -454,7 +459,7 @@ async function refreshChannelInfo() {
   try {
     await loadChannelInfo(channelInfoData.value.id);
   } catch (err) {
-    showToast('Refresh failed: ' + ((err as Error)?.message || err), true);
+    showToast(t('toast.refreshFailed', { error: errorText(err) }), true);
   }
 }
 
@@ -486,7 +491,7 @@ async function openFolder(target: 'local' | 'storage') {
   try {
     await store.openChannelFolder(channelInfoData.value.id, target);
   } catch (err) {
-    showToast('Could not open the folder: ' + ((err as Error)?.message || err), true);
+    showToast(t('toast.openFolderFailed', { error: errorText(err) }), true);
   }
 }
 
@@ -498,10 +503,8 @@ async function confirmRestoreFromDrive() {
   const id = channelInfoData.value.id;
   const repair = channelNeedsRepair.value;
   confirmAction(
-    repair ? 'Repair the local folder' : 'Restore from drive',
-    repair
-      ? 'Puts the local folder of this channel back to the state of the channel drive.\n\nThe local folder is not in a known state after a failed rollback. Everything in it that is not in the drive is removed.'
-      : 'Downloads the shared content of the channel into the local folder of this device.\n\nFiles that were deleted locally come back. Local changes to a shared file are overwritten by the content of the channel.',
+    repair ? t('confirm.repair.title') : t('confirm.restore.title'),
+    repair ? t('confirm.repair.body') : t('confirm.restore.body'),
     async () => {
       if (restoring.value) return;
       restoring.value = true;
@@ -511,13 +514,13 @@ async function confirmRestoreFromDrive() {
         const count = result?.restored ?? 0;
         showToast(
           repair
-            ? 'The local folder was put back to the state of the channel drive'
+            ? t('toast.restoredRepaired')
             : count > 0
-              ? count + ' file' + (count === 1 ? '' : 's') + ' restored from the channel drive'
-              : 'The local folder is in sync with the channel drive'
+              ? t('toast.restoredCount', { count })
+              : t('toast.restoredInSync')
         );
       } catch (err) {
-        showToast('Restore failed: ' + ((err as Error)?.message || err), true);
+        showToast(t('toast.restoreFailed', { error: errorText(err) }), true);
       } finally {
         restoring.value = false;
       }
@@ -526,20 +529,23 @@ async function confirmRestoreFromDrive() {
 }
 
 async function confirmDeleteFile(node: FileTreeNode) {
-  const action = node.isDir ? 'folder' : 'file';
   const question = node.isDir
-    ? `Are you sure you want to delete the folder "${node.path}" and everything inside it?`
-    : `Are you sure you want to delete "${node.path}"?`;
-  confirmAction('Delete ' + action, `${question}\n\n${deleteHint(node)}`, async () => {
-    if (!channelInfoData.value) return;
-    try {
-      await store.deleteFile(channelInfoData.value.id, node.path);
-      await refreshChannelInfo();
-      showToast(`${node.path} deleted`);
-    } catch (err) {
-      showToast('Delete failed: ' + err, true);
+    ? t('confirm.deleteFile.bodyFolder', { path: node.path })
+    : t('confirm.deleteFile.bodyFile', { path: node.path });
+  confirmAction(
+    node.isDir ? t('confirm.deleteFile.titleFolder') : t('confirm.deleteFile.titleFile'),
+    `${question}\n\n${deleteHint(node)}`,
+    async () => {
+      if (!channelInfoData.value) return;
+      try {
+        await store.deleteFile(channelInfoData.value.id, node.path);
+        await refreshChannelInfo();
+        showToast(t('toast.fileDeleted', { path: node.path }));
+      } catch (err) {
+        showToast(t('toast.deleteFileFailed', { error: errorText(err) }), true);
+      }
     }
-  });
+  );
 }
 
 // The refresh timer stops when the dialog is closed - a dialog that is not

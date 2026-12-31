@@ -11,28 +11,28 @@
       <div class="ch-head-text min-w-0">
         <div class="d-flex align-items-center gap-2 min-w-0">
           <h3 class="ch-name text-truncate min-w-0" :title="ch.name">{{ ch.name }}</h3>
-          <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ ch.role }}</span>
-          <button class="btn btn-sm ch-rename" title="Rename channel" @click="$emit('rename', ch)">
+          <span class="badge ch-role" :class="ch.role === 'writer' ? 'bg-success' : 'bg-info'">{{ roleLabel(ch.role) }}</span>
+          <button class="btn btn-sm ch-rename" :title="t('card.action.rename')" @click="$emit('rename', ch)">
             <i class="bi bi-pencil"></i>
           </button>
         </div>
         <div class="ch-id-row">
           <code class="ch-id" :title="ch.id">{{ ch.id }}</code>
-          <button class="btn btn-sm ch-copy" title="Copy ID" @click="$emit('copy-id', ch)">
+          <button class="btn btn-sm ch-copy" :title="t('card.action.copyId')" @click="$emit('copy-id', ch)">
             <i class="bi bi-clipboard"></i>
           </button>
         </div>
       </div>
       <span class="ch-status" :class="statusPillClass(ch.status)">
-        <span class="ch-status-dot"></span>{{ ch.status }}
+        <span class="ch-status-dot"></span>{{ statusLabel(ch.status) }}
       </span>
     </div>
 
     <div class="ch-metrics">
-      <div class="ch-metric"><span>Size</span><strong>{{ formatSize(ch.size) }}</strong></div>
-      <div class="ch-metric"><span>Version</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
-      <div class="ch-metric" title="The peers that are connected to this channel right now."><span>Peers</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
-      <div class="ch-metric"><span>Uptime</span><strong>{{ formatUptime(ch.time) }}</strong></div>
+      <div class="ch-metric"><span>{{ t('card.metric.size') }}</span><strong>{{ formatSize(ch.size) }}</strong></div>
+      <div class="ch-metric"><span>{{ t('card.metric.version') }}</span><strong>{{ ch.status === 'running' ? ch.version : '—' }}</strong></div>
+      <div class="ch-metric" :title="t('card.peersHint')"><span>{{ t('card.metric.peers') }}</span><strong>{{ ch.status === 'running' ? ch.peers : '—' }}</strong></div>
+      <div class="ch-metric"><span>{{ t('card.metric.uptime') }}</span><strong>{{ formatUptime(ch.time) }}</strong></div>
     </div>
     <!-- The discovery line only shows up when there is something to
          say: a channel without peers is not an error, but the user
@@ -49,33 +49,33 @@
 
     <div class="ch-desc" :title="ch.description || ''">
       <i class="bi bi-chat-left-text"></i>
-      <span class="text-truncate" :class="{ 'text-muted': !ch.description }">{{ ch.description || 'No description yet' }}</span>
-      <button class="btn btn-sm ch-desc-btn" title="Edit description" @click="$emit('edit-description', ch)">
+      <span class="text-truncate" :class="{ 'text-muted': !ch.description }">{{ ch.description || t('card.description.empty') }}</span>
+      <button class="btn btn-sm ch-desc-btn" :title="t('card.action.editDescription')" @click="$emit('edit-description', ch)">
         <i class="bi bi-text-paragraph"></i>
       </button>
     </div>
 
     <div class="ch-actions">
       <button v-if="ch.status === 'stopped'" class="btn btn-sm btn-success" @click="$emit('start', ch)">
-        <i class="bi bi-play-fill"></i> Start
+        <i class="bi bi-play-fill"></i> {{ t('card.action.start') }}
       </button>
       <button v-else class="btn btn-sm btn-warning" @click="$emit('stop', ch)">
-        <i class="bi bi-stop-fill"></i> Stop
+        <i class="bi bi-stop-fill"></i> {{ t('card.action.stop') }}
       </button>
       <button class="btn btn-sm btn-outline-info" @click="$emit('info', ch)">
-        <i class="bi bi-info-circle"></i> Info
+        <i class="bi bi-info-circle"></i> {{ t('card.action.info') }}
       </button>
       <!-- Only the writer has a version history: a reader only
            receives the content and cannot roll it back. A stopped
            channel has no drive, so there is nothing to read. -->
       <button v-if="ch.role === 'writer' && ch.status !== 'stopped'" class="btn btn-sm btn-outline-warning" @click="$emit('history', ch)">
-        <i class="bi bi-clock-history"></i> History
+        <i class="bi bi-clock-history"></i> {{ t('card.action.history') }}
       </button>
       <button v-if="ch.role === 'reader'" class="btn btn-sm btn-outline-danger" @click="$emit('leave', ch)">
-        <i class="bi bi-box-arrow-left"></i> Leave
+        <i class="bi bi-box-arrow-left"></i> {{ t('card.action.leave') }}
       </button>
       <button class="btn btn-sm btn-outline-danger ch-delete" @click="$emit('delete', ch)">
-        <i class="bi bi-trash"></i> Delete
+        <i class="bi bi-trash"></i> {{ t('card.action.delete') }}
       </button>
     </div>
   </article>
@@ -84,7 +84,10 @@
 <script setup lang="ts">
 import type { ChannelInfo } from '../store/channel';
 import { formatSize, formatUptime } from '../lib/format';
-import { discoveryNote, statusPillClass } from '../lib/channelStatus';
+import { discoveryNote, roleLabel, statusLabel, statusPillClass } from '../lib/channelStatus';
+import { useI18n } from '../lib/i18n';
+
+const { t } = useI18n();
 
 defineOptions({ name: 'ChannelCard' });
 

@@ -3,6 +3,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IPC_CHANNELS } from '../lib/api';
+import { t } from '../lib/i18n';
 
 function getElectron() {
   const e = (window as any).electron;
@@ -277,7 +278,7 @@ export const useChannelStore = defineStore('channel', () => {
     const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_GET_VERSIONS, { id, limit });
     const versions = result as ChannelVersionsResult;
     if (!versions || versions.ok !== true) {
-      throw new Error((versions && versions.error) || 'The version history could not be read.');
+      throw new Error((versions && versions.error) || t('history.error.read'));
     }
     return versions;
   }
