@@ -76,11 +76,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Get-ChildItem 'hyperdistribute/desktop/dist_release' -Recurse -File |
-            Where-Object { ($_.Extension -eq '.exe' -or $_.Extension -eq '.zip') -and $_.Extension -ne '.blockmap' } |
+          New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+          # Only the files in the top level of the output directory are release
+          # assets. The win-unpacked directory below it holds the unpacked
+          # application - its binaries are not something to publish.
+          Get-ChildItem 'hyperdistribute/desktop/dist_release' -File |
+            Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.zip' } |
             Copy-Item -Destination 'release-assets' -Force
-          Get-ChildItem 'release-assets' | Select-Object Name, Length | Format-Table -AutoSize
+          $assets = Get-ChildItem 'release-assets' -File
+          if ($assets.Count -eq 0) { throw 'no release assets found' }
+          $assets | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Publish GitHub Release
         env:
@@ -93,6 +98,10 @@ jobs:
           Write-Output "Publishing $tag"
           $assets = Get-ChildItem 'release-assets' -File | ForEach-Object { $_.FullName }
           if ($assets.Count -eq 0) { throw 'no release assets found' }
+          # A release for this tag may already exist (a re-run of the
+          # workflow). It is deleted first, so the published assets are
+          # exactly the ones this build produced. The tag itself is kept.
+          gh release delete $tag --repo $env:GITHUB_REPOSITORY --yes 2>$null
           $ghArgs = @('release', 'create', $tag) + $assets +
             @('--title', "HyperDistribute $tag", '--verify-tag')
           $notes = "docs/RELEASE_NOTES_$tag.md"
