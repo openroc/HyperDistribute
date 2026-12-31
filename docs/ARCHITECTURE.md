@@ -4,6 +4,7 @@
 > 代码位置：`H:\code\hyperdistribute\hyperdistribute`（仓库根目录 `H:\code\hyperdistribute`）
 > 分析依据：全部 **14 个源文件**（backend 4 / desktop 9 / shared 1）
 > 文档状态：**已按 2026-12-26 的修复结果校准**（Critical C1–C6、High H1–H9、Medium M1–M8、Low 全部处理完毕，见 §12）
+> 配套文档：**[`DECOUPLING.md`](./DECOUPLING.md)** —— 2026-12-31 的核心模块依赖关系梳理与四阶段解耦记录（本文档描述重构后的现状，拆分过程见该文）
 
 ---
 
