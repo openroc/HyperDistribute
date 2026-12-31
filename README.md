@@ -15,9 +15,9 @@ headless machines, and an **Electron desktop GUI** for day-to-day use.
 ## Screenshots
 
 The channel list of a device that runs both roles — three **writer** channels and
-one **reader** channel, grouped by role:
+three **reader** channels, grouped by role:
 
-![HyperDistribute desktop app — the channel list with a summary bar (channels / running / writers / readers) and channels grouped by role, showing three running WRITER channels and one running READER channel with mirrored size, drive version, peer count, uptime, local folder path and per-channel actions](screenshots/hd-main-multi-channels.jpg)
+![HyperDistribute desktop app — the channel list with a summary bar (channels / running / writers / readers) and channels grouped by role, showing three WRITER channels and three READER channels with mirrored size, drive version, peer count, uptime, local folder path and per-channel actions](screenshots/hd-main-multi-channels.jpg)
 
 *Writer channels publish a local folder into the shared drive; reader channels
 mirror the drive down into their own local folder.*
