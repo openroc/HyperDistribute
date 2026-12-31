@@ -83,7 +83,8 @@
       "target": [
         "dmg"
       ],
-      "icon": "build/icon.icns"
+      "icon": "build/icon.icns",
+      "artifactName": "HyperDistribute-${version}-${arch}.dmg"
     },
     "nsis": {
       "oneClick": false,

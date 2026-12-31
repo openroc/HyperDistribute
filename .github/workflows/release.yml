@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes a GitHub Release for a version tag:
-#   - a tag push (v*) builds the Windows package and publishes the release
+#   - a tag push (v*) builds the Windows and macOS packages and publishes them
 #   - a manual run publishes an already existing tag (for example when the tag
 #     was pushed before the workflow was added to the repository)
 on:
@@ -20,8 +20,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build and publish
+  # ---------------------------------------------------------------------------
+  # Windows packages: NSIS installer + portable zip.
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Build Windows packages
     runs-on: windows-latest
     env:
       # No code signing certificate is available: electron-builder must not
@@ -87,27 +90,170 @@ jobs:
           if ($assets.Count -eq 0) { throw 'no release assets found' }
           $assets | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # macOS packages: one DMG per CPU architecture.
+  #
+  # Each architecture is built on a runner of that architecture, so the package
+  # is produced natively and no cross-compilation is involved. The job is
+  # tolerated on failure: an unfinished macOS build must not block the
+  # Windows release.
+  # ---------------------------------------------------------------------------
+  build-macos:
+    name: Build macOS package (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    env:
+      # No Apple Developer certificate is available: the DMG is unsigned, so
+      # electron-builder must not try to look for an identity.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: hyperdistribute/package-lock.json
+
+      - name: Install dependencies
+        working-directory: hyperdistribute
+        shell: bash
+        run: |
+          set -euo pipefail
+          # npm does not run install scripts by default. The Electron binary is
+          # downloaded by a postinstall script, so without it electron-builder
+          # has nothing to package.
+          npm ci --ignore-scripts
+          for script in \
+            node_modules/electron/install.js \
+            node_modules/esbuild/install.js \
+            node_modules/vue-demi/scripts/postinstall.js
+          do
+            if [ -f "$script" ]; then
+              echo "== $script"
+              node "$script"
+            else
+              echo "== $script not installed, skipped"
+            fi
+          done
+
+      - name: Build desktop package
+        working-directory: hyperdistribute/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          # prebuild vendors the backend into desktop/vendor and generates the
+          # application icons (including build/icon.icns) before vite and
+          # electron-builder run.
+          npm run build
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          # Only the DMG in the top level of the output directory is a release
+          # asset. The mac-arm64 / mac directories below it hold the unpacked
+          # application and are not published.
+          find hyperdistribute/desktop/dist_release -maxdepth 1 -name '*.dmg' \
+            -exec cp {} release-assets/ \;
+          ls -l release-assets
+          if [ -z "$(ls -A release-assets)" ]; then
+            echo "no release assets found" >&2
+            exit 1
+          fi
+
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Publish the release with the assets of every platform that built.
+  # ---------------------------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    needs:
+      - build-windows
+      - build-macos
+    # The release is published whenever the Windows build succeeded. The
+    # macOS build is optional: a failed or skipped macOS build must not
+    # prevent the Windows release.
+    if: ${{ always() && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The release notes and the tag have to be reachable from the clone.
+          fetch-depth: 0
+
+      - name: Download Windows assets
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-assets
+          path: release-assets
+
+      - name: Download macOS assets (arm64)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: macos-arm64-assets
+          path: release-assets
+
+      - name: Download macOS assets (x64)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: macos-x64-assets
+          path: release-assets
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { $env:GITHUB_REF_NAME }
-          Write-Output "Publishing $tag"
-          $assets = Get-ChildItem 'release-assets' -File | ForEach-Object { $_.FullName }
-          if ($assets.Count -eq 0) { throw 'no release assets found' }
+          set -euo pipefail
+          tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          echo "Publishing $tag"
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f | sort)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "no release assets found" >&2
+            exit 1
+          fi
+          printf '%s\n' "${assets[@]}"
           # A release for this tag may already exist (a re-run of the
           # workflow). It is deleted first, so the published assets are
           # exactly the ones this build produced. The tag itself is kept.
-          gh release delete $tag --repo $env:GITHUB_REPOSITORY --yes 2>$null
-          $ghArgs = @('release', 'create', $tag) + $assets +
-            @('--title', "HyperDistribute $tag", '--verify-tag')
-          $notes = "docs/RELEASE_NOTES_$tag.md"
-          if (Test-Path $notes) {
-            $ghArgs += @('--notes-file', $notes)
-          } else {
-            $ghArgs += '--generate-notes'
-          }
-          gh @ghArgs
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          args=(release create "$tag" "${assets[@]}"
+            --title "HyperDistribute $tag" --verify-tag)
+          notes="docs/RELEASE_NOTES_$tag.md"
+          if [ -f "$notes" ]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
+          gh "${args[@]}"

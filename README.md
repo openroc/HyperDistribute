@@ -305,6 +305,24 @@ Packaging targets are configured in `desktop/package.json`: Windows NSIS
 *unpacked* directory has been verified end to end; the NSIS installer, the macOS
 build and code signing are not verified yet.
 
+Release artifacts are produced by GitHub Actions (`.github/workflows/release.yml`)
+whenever a `v*` tag is pushed:
+
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| Windows x64 | `HyperDistribute Setup <version>.exe` | NSIS installer, unsigned |
+| Windows x64 | `HyperDistribute-<version>-win.zip` | portable, unsigned |
+| macOS arm64 | `HyperDistribute-<version>-arm64.dmg` | Apple Silicon, unsigned |
+| macOS x64 | `HyperDistribute-<version>-x64.dmg` | Intel, unsigned |
+
+Both macOS DMGs are **not code signed** and **not notarized**, so Gatekeeper
+blocks the first launch. Open the app with a right click → *Open* → *Open* in
+the dialog, or clear the quarantine flag from a terminal:
+
+```bash
+xattr -cr /Applications/HyperDistribute.app
+```
+
 ---
 
 ## Environment notes
@@ -359,9 +377,10 @@ The current implementation has a few rough edges, documented in detail in
   the whitelist, so no config channel reaches the main process.
 - The GUI's Join dialog requires a local folder, while the backend would happily
   generate a default `reader_*` folder.
-- Only the Windows unpacked build is verified. The NSIS installer and the macOS
-  DMG are configured but unverified, and the installer is unsigned (Windows will
-  report an "unknown publisher").
+- Only the Windows unpacked build is verified locally. The NSIS installer and the macOS
+  DMG are built and published by CI, but were never launched on a real Mac. All
+  artifacts are unsigned: Windows reports an "unknown publisher", macOS Gatekeeper
+  blocks the first launch until the user clears the quarantine flag.
 
 ---
 

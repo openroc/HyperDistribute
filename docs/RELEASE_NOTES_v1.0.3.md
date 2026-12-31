@@ -36,16 +36,25 @@
 
 ## 从这个版本开始：CI 发布
 
-- 新增 `.github/workflows/release.yml`：推送 `v*` 标签即在 Windows runner 上构建 NSIS 安装包与免安装 zip，并创建 GitHub Release、附带构建产物。
-- 也支持手动触发（workflow_dispatch）发布已存在的标签 —— v1.0.3 的标签早于该 workflow 引入，因此本次发布走的是手动触发路径。
-- 构建步骤：`npm ci`（显式补跑 Electron / esbuild / vue-demi 的安装脚本）→ `prepare:backend` + `generate:icons` → `vite build` → `electron-builder`。
-- 发布说明取自 `docs/RELEASE_NOTES_<tag>.md`；该文件不存在时自动生成提交记录。
+- 新增 `.github/workflows/release.yml`：推送 `v*` 标签即在 CI 上构建产物并创建 GitHub Release、附带构建产物。
+- 工作流拆成三个 job：
+  - `build-windows`（windows-latest）：NSIS 安装包 + 免安装 zip；
+  - `build-macos`（`macos-latest` / `macos-15-intel`）：按 CPU 架构各构建一个 DMG（arm64 / x64）。每个架构都在同架构的 runner 上原生构建，不做交叉编译；该 job 允许失败，不会阻塞 Windows 发布；
+  - `release`（ubuntu-latest）：汇总各平台产物创建 Release，发布说明取自 `docs/RELEASE_NOTES_<tag>.md`，缺失时自动生成提交记录。
+- 发布前会删除同名 Release 再重建，保证附件与本次构建完全一致。
+- macOS 产物文件名带架构后缀（`HyperDistribute-<version>-arm64.dmg` / `-x64.dmg`），避免两个架构互相覆盖。
+- 构建步骤：`npm ci --ignore-scripts`（显式补跑 Electron / esbuild / vue-demi 的安装脚本）→ `prepare:backend` + `generate:icons` → `vite build` → `electron-builder`。
+
+### macOS 说明
+
+- DMG **未签名、未公证**，首次启动会被 Gatekeeper 拦下：右键点开 → *打开*，或在终端执行 `xattr -cr /Applications/HyperDistribute.app`。
+- 本次发布只验证了「CI 能把 DMG 构建出来并挂到 Release 上」，没有在真实 Mac 上运行过。
 
 ---
 
 ## 已知限制（沿用 v1.0.2）
 
-- **安装包未做代码签名**：Windows 会显示「未知发布者」。
-- 只有 Windows 构建经过端到端验证；macOS DMG 已配置但未验证。
+- **安装包未做代码签名**：Windows 会显示「未知发布者」；macOS DMG 未签名未公证，首次启动需手动放行。
+- macOS DMG 由 CI 构建并发布，但**没有在真实 Mac 上运行验证过**。
 - 渲染层不能通过 IPC 读写 `~/.hyperdistribute/config.json`（`config:get` / `config:set` 未实现，已从白名单移除）。
 - GUI 的 Join 弹窗要求填写本地文件夹，而后端本可以自动生成 `reader_*` 目录。
