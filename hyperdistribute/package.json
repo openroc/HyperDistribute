@@ -1,6 +1,6 @@
 {
   "name": "hyperdistribute",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "HyperDistribute P2P Channel System",
   "license": "Apache-2.0",
   "private": true,
