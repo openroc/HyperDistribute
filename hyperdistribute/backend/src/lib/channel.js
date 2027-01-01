@@ -55,6 +55,79 @@ function readBackendManifest() {
 const DEFAULT_FILE_LIST_LIMIT = 100;
 const MAX_FILE_LIST_LIMIT = 1000;
 
+// The limits of the local folder walk of _listChannelFiles.
+//
+// The walk must not run unbounded: the info dialog lists the folder every
+// few seconds and a folder with hundreds of thousands of files would keep
+// the event loop busy again and again. The walk stops at these limits and
+// the answer says that it was cut off (scanTruncated).
+const LIST_SCAN_MAX_DEPTH = 24;
+const LIST_SCAN_MAX_ENTRIES = 20000;
+// How many folders are read at the same time.
+const LIST_SCAN_CONCURRENCY = 8;
+
+// Walks a local data folder asynchronously and reports every entry.
+//
+// A link is never followed: with "withFileTypes" the type comes from the
+// directory entry itself, so a symbolic link is skipped without touching
+// its target - the listing would show the content of a folder outside of
+// the channel folder.
+async function walkLocalFolder(root, onEntry) {
+  const state = { truncated: false };
+
+  const readFolder = async (task) => {
+    if (state.truncated) return;
+    let entries;
+    try {
+      entries = await fs.promises.readdir(task.dir, { withFileTypes: true });
+    } catch (_) {
+      // A folder that cannot be read is skipped, exactly as the synchronous
+      // walk did before.
+      return;
+    }
+    for (const entry of entries) {
+      if (state.count >= LIST_SCAN_MAX_ENTRIES) {
+        state.truncated = true;
+        return;
+      }
+      state.count++;
+      const relativePath = task.base ? task.base + '/' + entry.name : entry.name;
+      const fullPath = join(task.dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        onEntry({ name: relativePath + '/', path: relativePath, size: 0, isDir: true });
+        if (task.depth + 1 < LIST_SCAN_MAX_DEPTH) {
+          task.queue.push({ dir: fullPath, base: relativePath, depth: task.depth + 1 });
+        } else {
+          state.truncated = true;
+        }
+      } else if (entry.isFile()) {
+        let size = 0;
+        try {
+          size = (await fs.promises.lstat(fullPath)).size;
+        } catch (_) { }
+        onEntry({ name: relativePath, path: relativePath, size, isDir: false });
+      }
+    }
+  };
+
+  const queue = [{ dir: root, base: '', depth: 0 }];
+  let pending = [];
+  while (queue.length > 0 || pending.length > 0) {
+    while (queue.length > 0 && pending.length < LIST_SCAN_CONCURRENCY) {
+      const task = queue.shift();
+      task.queue = queue;
+      pending.push(readFolder(task));
+    }
+    if (pending.length > 0) {
+      const running = pending;
+      pending = [];
+      await Promise.all(running);
+    }
+  }
+  return state;
+}
+
 // The time a start may take before it gives up on the DHT.
 //
 // A start must not hang forever: when the DHT does not answer, the channel
@@ -71,6 +144,13 @@ const START_TIMEOUT = 30000;
 // the retry counter of the peer and puts it back into the connect queue.
 const WATCHDOG_INTERVAL = 60000;
 const WATCHDOG_MAX_INTERVAL = 600000;
+
+// The maximum time a single DHT refresh of the watchdog may take.
+//
+// The refreshes of the channels run at the same time, but each of them is
+// bound to this timeout: a lookup that hangs must not keep the watchdog
+// busy forever - the next round would never start.
+const WATCHDOG_REFRESH_TIMEOUT = 20000;
 
 // The states of the DHT lookup of a channel.
 //
@@ -181,7 +261,9 @@ class ChannelService extends EventEmitter {
     // refreshes itself every few seconds. The result is therefore cached and
     // only rescanned when the drive version changes.
     this.driveScanCache = new Map(); // { channelId: { version, scan } }
-    this.sizeRefreshInFlight = new Set();
+    // The promises of the size scans that are running right now. A second
+    // request for the same folder waits for the running scan.
+    this.sizeRefreshInFlight = new Map();
     this.SIZE_CACHE_TTL = 15000; // 15 seconds TTL - reduced from 5s
     this.lastStatusData = null; // For dirty-flag comparison
     this.STATUS_INTERVAL = 5000; // 5 seconds between status updates
@@ -191,6 +273,9 @@ class ChannelService extends EventEmitter {
     this.WATCHDOG_INTERVAL = WATCHDOG_INTERVAL;
     this.WATCHDOG_MAX_INTERVAL = WATCHDOG_MAX_INTERVAL;
     this.watchdogTimer = null;
+    // A single DHT refresh may not block the watchdog: one channel whose
+    // lookup hangs must not hold back the lookup of the other channels.
+    this.WATCHDOG_REFRESH_TIMEOUT = WATCHDOG_REFRESH_TIMEOUT;
   }
 
   setLogger(logFn) {
@@ -451,6 +536,11 @@ class ChannelService extends EventEmitter {
 
     const stops = [];
     for (const [id] of this.instances) {
+      // A start that is still running is finished first: the stop has to
+      // come after the start, otherwise the start opens the storage again
+      // after the channel was stopped and the channel would report itself as
+      // running although the service is closed.
+      await this._awaitStartChain(id);
       stops.push(this._stopChannelSafely(id));
     }
     await Promise.allSettled(stops);
@@ -556,28 +646,51 @@ class ChannelService extends EventEmitter {
   // Measures the folder size right away and refreshes the cache with the
   // result. The info dialog needs a correct value immediately - the cached
   // one is 0 as long as the background measurement did not run yet.
+  //
+  // A measurement that is already running is not started a second time: the
+  // info dialog and the status poll ask for the size of the same folder
+  // every few seconds, and two full scans of a large folder at the same
+  // time double the load of the disk for nothing.
   async _measureFolderSize(channelId, folder) {
     if (!folder) return 0;
+    const running = this.sizeRefreshInFlight.get(channelId);
+    if (running) {
+      try {
+        const size = await running;
+        this.sizeCache.set(channelId, { size, timestamp: Date.now() });
+        return size;
+      } catch (_) {
+        return this._getCachedFolderSize(channelId, folder);
+      }
+    }
     try {
-      const size = await getFolderSize(folder);
-      this.sizeCache.set(channelId, { size, timestamp: Date.now() });
-      return size;
+      return await this._startFolderSizeScan(channelId, folder);
     } catch (_) {
       return this._getCachedFolderSize(channelId, folder);
     }
   }
 
-  _refreshFolderSize(channelId, folder) {
-    if (!folder || this.sizeRefreshInFlight.has(channelId)) return;
-    this.sizeRefreshInFlight.add(channelId);
-    getFolderSize(folder)
+  // Starts a size scan and keeps the promise of it, so that a second request
+  // for the same folder can wait for the running scan instead of starting
+  // another one.
+  _startFolderSizeScan(channelId, folder) {
+    const promise = getFolderSize(folder)
       .then((size) => {
         this.sizeCache.set(channelId, { size, timestamp: Date.now() });
+        return size;
       })
-      .catch(() => { })
       .finally(() => {
-        this.sizeRefreshInFlight.delete(channelId);
+        if (this.sizeRefreshInFlight.get(channelId) === promise) {
+          this.sizeRefreshInFlight.delete(channelId);
+        }
       });
+    this.sizeRefreshInFlight.set(channelId, promise);
+    return promise;
+  }
+
+  _refreshFolderSize(channelId, folder) {
+    if (!folder || this.sizeRefreshInFlight.has(channelId)) return;
+    this._startFolderSizeScan(channelId, folder).catch(() => { });
   }
 
   // The peer numbers of a channel.
@@ -639,27 +752,44 @@ class ChannelService extends EventEmitter {
   // The waits grow with every round without a peer, so a channel whose
   // partner is really offline does not flood the DHT.
   async _watchdogTick() {
-    try {
-      for (const [id, inst] of this.instances) {
-        if (inst.status !== CHANNEL_STATUS.RUNNING) continue;
-        if (!inst.discovery) continue;
-        const { peers } = this._peerCounts(inst);
-        if (peers > 0) {
-          inst.discoveryMisses = 0;
-          continue;
-        }
-        const misses = inst.discoveryMisses || 0;
-        const wait = Math.min(
-          this.WATCHDOG_INTERVAL * Math.pow(2, misses),
-          this.WATCHDOG_MAX_INTERVAL
-        );
-        const since = Date.now() - (inst.discoveryLastRefresh || 0);
-        if (since < wait) continue;
-        inst.discoveryMisses = misses + 1;
-        await this._refreshDiscovery(id, inst);
+    // The channels that need a new lookup are collected first and are then
+    // refreshed at the same time: a slow lookup of one channel must not
+    // hold back the lookup of the others.
+    const due = [];
+    for (const [id, inst] of this.instances) {
+      if (inst.status !== CHANNEL_STATUS.RUNNING) continue;
+      if (!inst.discovery) continue;
+      const { peers } = this._peerCounts(inst);
+      if (peers > 0) {
+        inst.discoveryMisses = 0;
+        continue;
       }
-    } catch (err) {
-      this.log(`Watchdog error: ${err.message}`);
+      const misses = inst.discoveryMisses || 0;
+      const wait = Math.min(
+        this.WATCHDOG_INTERVAL * Math.pow(2, misses),
+        this.WATCHDOG_MAX_INTERVAL
+      );
+      const since = Date.now() - (inst.discoveryLastRefresh || 0);
+      if (since < wait) continue;
+      inst.discoveryMisses = misses + 1;
+      due.push([id, inst]);
+    }
+
+    if (due.length === 0) return;
+
+    const results = await Promise.allSettled(due.map(async ([id, inst]) => {
+      // Every refresh is bound to its own timeout: a lookup that hangs must
+      // not block the other channels of this round.
+      const outcome = await this._withTimeout(this._refreshDiscovery(id, inst), this.WATCHDOG_REFRESH_TIMEOUT);
+      if (!outcome.ok) {
+        this.log(`The DHT refresh of channel "${inst.name}" timed out.`);
+      }
+    }));
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        // A failing channel must not end the round for the others.
+        this.log(`Watchdog error: ${result.reason && result.reason.message ? result.reason.message : result.reason}`);
+      }
     }
   }
 
@@ -1174,10 +1304,14 @@ class ChannelService extends EventEmitter {
       const swarmFlush = await this._withTimeout(swarm.flush(), deadline - Date.now());
       if (!swarmFlush.ok) {
         this.log(`swarm.flush() timed out - channel "${inst.name}" starts anyway.`);
-        try { doneFindingPeers(); } catch (_) { }
       }
     } catch (err) {
       this.log(`swarm.flush() error: ${err.message}`);
+    } finally {
+      // The peers that are looked for are released on every path. The counter
+      // of the replicator has to be balanced: a drive that still counts
+      // itself as "looking for peers" makes every read wait for a peer that
+      // may never come, and updateAll() is never triggered.
       try { doneFindingPeers(); } catch (_) { }
     }
     this._assertRunToken(id, token);
@@ -1433,7 +1567,14 @@ class ChannelService extends EventEmitter {
     const previous = this.startChains.get(id) || Promise.resolve();
     const run = () => this._joinChannelNow(id, localDataFolder);
     const chain = previous.then(run, run);
-    this.startChains.set(id, chain.then(() => { }, () => { }));
+    // The entry is removed when the join is done - like the entry of a
+    // start. A chain that stays in the map holds the promise of a join that
+    // is long finished, and the map grows with every join.
+    const tracked = chain.then(() => { }, () => { });
+    this.startChains.set(id, tracked);
+    tracked.then(() => {
+      if (this.startChains.get(id) === tracked) this.startChains.delete(id);
+    });
     return chain;
   }
 
@@ -2299,43 +2440,20 @@ class ChannelService extends EventEmitter {
     const sharedDirs = driveListing && driveListing.dirNames ? driveListing.dirNames : null;
 
     const files = [];
-    if (inst.localDataFolder && fs.existsSync(inst.localDataFolder)) {
-      const collectFiles = (dirPath, basePath = '') => {
-        let entries;
-        try {
-          entries = fs.readdirSync(dirPath);
-        } catch (_) {
-          return;
-        }
-        for (const name of entries) {
-          const fullPath = join(dirPath, name);
-          try {
-            // lstat instead of stat: a link is never followed, otherwise the
-            // listing would show the content of a folder outside of the
-            // channel folder.
-            const stat = fs.lstatSync(fullPath);
-            const relativePath = basePath ? basePath + '/' + name : name;
-            if (stat.isSymbolicLink()) continue;
-            if (stat.isDirectory()) {
-              files.push({
-                name: relativePath + '/',
-                size: 0,
-                isDir: true,
-                shared: this._isSharedEntry(relativePath, true, sharedNames, sharedDirs),
-              });
-              collectFiles(fullPath, relativePath);
-            } else if (stat.isFile()) {
-              files.push({
-                name: relativePath,
-                size: stat.size,
-                isDir: false,
-                shared: this._isSharedEntry(relativePath, false, sharedNames, sharedDirs),
-              });
-            }
-          } catch (_) { }
-        }
-      };
-      collectFiles(inst.localDataFolder);
+    let scanTruncated = false;
+    if (inst.localDataFolder) {
+      // The walk is asynchronous and bounded: a synchronous traversal of a
+      // huge folder blocks the event loop of the Electron main process (and
+      // of the TUI) - and the info dialog polls every few seconds.
+      const scan = await walkLocalFolder(inst.localDataFolder, (entry) => {
+        files.push({
+          name: entry.name,
+          size: entry.size,
+          isDir: entry.isDir,
+          shared: this._isSharedEntry(entry.path, entry.isDir, sharedNames, sharedDirs),
+        });
+      });
+      scanTruncated = scan.truncated;
     }
 
     const total = files.length;
@@ -2351,6 +2469,7 @@ class ChannelService extends EventEmitter {
       files: listed,
       total,
       truncated: total > listed.length,
+      scanTruncated,
       fileTotal,
       dirTotal,
     };

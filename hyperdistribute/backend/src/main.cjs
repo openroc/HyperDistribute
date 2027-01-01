@@ -114,6 +114,12 @@ async function startScreen(channelService) {
 // wait for an open question - Ctrl-C has to leave the TUI at any moment. The
 // service is closed with a timeout: a channel that cannot be closed cleanly
 // must not keep the process alive.
+//
+// The timeout is long enough for a corestore that still has to write its
+// last blocks: two seconds were not, and a forced exit in the middle of that
+// leaves the storage locked - the next start fails with a lock error.
+const EXIT_CLOSE_TIMEOUT = 10000;
+
 async function runExit(channelService) {
   log('Exiting...');
   // The terminal must be given back the way it was found - without the
@@ -122,13 +128,23 @@ async function runExit(channelService) {
     activeScreen.destroy();
     activeScreen = null;
   }
+  // The screen is gone: the warnings below belong to the terminal.
+  log = console.log;
+  let closed = false;
   try {
     await Promise.race([
-      channelService.close(),
-      new Promise((resolve) => { setTimeout(resolve, 2000); }),
+      channelService.close().then(() => { closed = true; }),
+      new Promise((resolve) => { setTimeout(resolve, EXIT_CLOSE_TIMEOUT); }),
     ]);
   } catch (err) {
     // A channel that cannot be closed cleanly must not keep the process alive.
+  }
+  if (!closed) {
+    // The close did not finish in time. The channels may still hold their
+    // storage lock - the user has to know that, otherwise the next start
+    // fails with a lock error that nobody can explain.
+    console.error('The channels could not be closed in time - the storage of a channel may still be locked.');
+    console.error('If the next start fails with a lock error, close the other program that uses the same data directory.');
   }
   process.exit(0);
 }
@@ -489,7 +505,14 @@ async function runTuiCommand(channelService, parts, ask) {
         log(`The channel "${id}" does not exist.`);
         break;
       }
-      await channelService.startChannel(id);
+      // A failed start must not be reported as a started channel: the user
+      // would stop the channel and wait for a sync that never happens.
+      const started = await channelService.startChannel(id);
+      if (!started) {
+        log(`Could not start the channel "${info.name || id}".`);
+        log('The storage may be locked by another program, or the key of the channel is not valid.');
+        break;
+      }
       log(`Started the channel "${info.name || id}".`);
       // A channel in the repair state starts without syncing: the local
       // folder is not in a known state and a sync would push a half rolled
@@ -1079,7 +1102,14 @@ async function main() {
   // and their local folder are moved into the new directory and the
   // configuration follows them. A migration that fails changes nothing.
   if (args.setDataPath) {
-    await channelService.setDataPath(args.setDataPath);
+    // A failed migration changes nothing - the command has to end with a non
+    // zero exit code, otherwise the script believes that the channels moved.
+    const moved = await channelService.setDataPath(args.setDataPath);
+    if (!moved) {
+      console.error(`Could not set the data directory: ${args.setDataPath}`);
+      await channelService.close();
+      process.exit(1);
+    }
   }
 
   await channelService.initialize();
@@ -1105,12 +1135,23 @@ async function main() {
   if (args.createChannel) {
     // "--replace" replaces a channel with the same name. Without it the
     // command fails and the existing channel stays as it is.
-    await channelService.createChannel(
+    const created = await channelService.createChannel(
       args.createChannel,
       undefined,
       undefined,
       { replaceExisting: args.replace === true },
     );
+    if (!created || created.ok !== true) {
+      const conflict = created && created.conflict;
+      console.error(created && created.error
+        ? created.error
+        : `Could not create the channel "${args.createChannel}".`);
+      if (conflict && !args.replace) {
+        console.error('A channel with the same name already exists. Use --replace to replace it.');
+      }
+      await channelService.close();
+      process.exit(1);
+    }
   } else if (args.deleteChannel) {
     const deleted = await channelService.deleteChannel(args.deleteChannel);
     if (!deleted || deleted.ok !== true) {
@@ -1134,12 +1175,28 @@ async function main() {
   } else if (args.startChannel) {
     // A started channel keeps running in the foreground until the process is
     // stopped (Ctrl+C).
-    await channelService.startChannel(args.startChannel);
+    //
+    // A failed start ends the command with a non zero exit code: a script
+    // that waits for the channel must see the failure - and the process must
+    // not stay alive in front of a channel that never runs.
+    const started = await channelService.startChannel(args.startChannel);
+    if (!started) {
+      console.error(`Could not start the channel "${args.startChannel}".`);
+      console.error('The storage may be locked by another program, or the key of the channel is not valid.');
+      await channelService.close();
+      process.exit(1);
+    }
     log(`Channel ${args.startChannel} is running. Press Ctrl+C to stop.`);
     await runUntilInterrupted(channelService);
     return;
   } else if (args.joinChannel) {
-    await channelService.joinChannel(args.joinChannel);
+    const joined = await channelService.joinChannel(args.joinChannel);
+    if (!joined) {
+      console.error(`Could not join the channel "${args.joinChannel}".`);
+      console.error('The key of the channel is not valid, or the storage is locked by another program.');
+      await channelService.close();
+      process.exit(1);
+    }
     log(`Channel ${args.joinChannel} is running as reader. Press Ctrl+C to stop.`);
     await runUntilInterrupted(channelService);
     return;

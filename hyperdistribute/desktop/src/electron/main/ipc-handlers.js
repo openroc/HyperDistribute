@@ -78,10 +78,13 @@ export async function setupIpcHandlers({ getMainWindow, isTrustedIpcSender, chan
   try {
     const { ChannelService } = require(channelServicePath);
     channelService = new ChannelService();
-    await channelService.initialize();
+    // The logger is set before initialize(): initialize() starts the channels
+    // that were running before and logs about it - those messages would be
+    // without the prefix otherwise.
     channelService.setLogger((...args) => {
       console.log('[ChannelService]', ...args);
     });
+    await channelService.initialize();
 
     channelService.on('status', (data) => {
       const win = getMainWindow();

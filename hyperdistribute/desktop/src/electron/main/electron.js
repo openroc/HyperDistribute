@@ -6,7 +6,7 @@
 // This file is the glue: it starts the service, opens the window and closes
 // everything again when the application goes away.
 
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog } = require('electron');
 import { isAppUrl, isTrustedSender } from './trust.js';
 import { ensureHomeSkeleton, resolveAppIconPath, resolveChannelServicePath } from './app-paths.js';
 import { setupIpcHandlers } from './ipc-handlers.js';
@@ -40,6 +40,10 @@ function isTrustedIpcSender(event) {
 let mainWindow = null;
 // The service and the way to close it - it lives in ipc-handlers.js.
 let serviceHandle = null;
+// Tells whether the service is closed already. It lets the second
+// before-quit (the one that follows the finished close) pass through -
+// without it app.quit() would hold itself back forever.
+let serviceClosed = false;
 
 const channelServicePath = resolveChannelServicePath({
   isDev,
@@ -101,6 +105,8 @@ async function setupService() {
     isTrustedIpcSender,
     channelServicePath,
   });
+  // A new service has to be closed again before the app goes away.
+  serviceClosed = false;
 }
 
 app.whenReady().then(async () => {
@@ -115,6 +121,14 @@ app.whenReady().then(async () => {
       createWindow();
     }
   });
+}).catch((err) => {
+  // A failed start must be visible. Without this the promise would be
+  // rejected in the dark: no window is opened and no error is shown, so the
+  // user sees nothing happening at all.
+  console.error('[electron.js] HyperDistribute could not start:', err);
+  const reason = err && err.message ? err.message : String(err);
+  dialog.showErrorBox('HyperDistribute could not start.', reason);
+  app.exit(1);
 });
 
 app.on('window-all-closed', async () => {
@@ -133,7 +147,15 @@ app.on('window-all-closed', async () => {
 // be released before the process ends.
 app.on('before-quit', (event) => {
   if (!serviceHandle || !serviceHandle.channelService) return;
-  if (serviceHandle.isClosing()) return;
+  if (serviceClosed) return;
+  // The quit is held back until the service is really closed - also when a
+  // close is already running. closeService() is idempotent: it hands out the
+  // promise of the run that is already in flight, so the quit waits for that
+  // one instead of starting a second close. The storage of a channel is
+  // locked while the channel runs, an early exit would leave it locked.
   event.preventDefault();
-  serviceHandle.closeService().finally(() => app.quit());
+  serviceHandle.closeService().finally(() => {
+    serviceClosed = true;
+    app.quit();
+  });
 });
