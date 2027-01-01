@@ -94,7 +94,7 @@
 
 ## 安装
 
-- **Windows x64 安装包**：`HyperDistribute Setup 1.0.4.exe`
+- **Windows x64 安装包**：`HyperDistribute.Setup.1.0.4.exe`
 - **免安装 zip**：`HyperDistribute-1.0.4-win.zip`
 - **macOS**：`HyperDistribute-1.0.4-arm64.dmg` / `HyperDistribute-1.0.4-x64.dmg`（未签名、未公证）
 

@@ -149,7 +149,7 @@ folder.
 
 ## Installation
 
-- **Windows x64 installer**: `HyperDistribute Setup 1.0.4.exe`
+- **Windows x64 installer**: `HyperDistribute.Setup.1.0.4.exe`
 - **Portable zip**: `HyperDistribute-1.0.4-win.zip`
 - **macOS**: `HyperDistribute-1.0.4-arm64.dmg` / `HyperDistribute-1.0.4-x64.dmg`
   (unsigned, not notarized)
