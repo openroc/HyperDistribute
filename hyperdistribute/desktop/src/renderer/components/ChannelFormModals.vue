@@ -84,7 +84,7 @@ import { ref } from 'vue';
 import { useChannelStore } from '../store/channel';
 import { IPC_CHANNELS } from '../lib/api';
 import { MAX_DESCRIPTION_LENGTH } from '../lib/format';
-import { errorText, showToast } from '../lib/feedback';
+import { confirmAction, errorText, showToast } from '../lib/feedback';
 import { useI18n } from '../lib/i18n';
 
 defineOptions({ name: 'ChannelFormModals' });
@@ -115,16 +115,38 @@ async function browseFolder(mode: 'create' | 'join') {
   }
 }
 
-async function createChannel() {
-  if (!newChannel.value.name.trim()) {
-    showToast(t('toast.nameRequired'), true);
-    return;
-  }
+// True when a channel with this name already exists. The names are compared
+// without the case - on Windows "Photos" and "photos" are the same folder.
+function hasChannelNamed(name: string): boolean {
+  const wanted = String(name).trim().toLowerCase();
+  if (!wanted) return false;
+  return store.channels.some((ch) => String(ch?.name || '').trim().toLowerCase() === wanted);
+}
+
+// Asks the user whether the channel with the same name may be replaced.
+// The old channel is removed by the backend - the user has to agree to it.
+function askToReplace(name: string, onConfirm: () => void) {
+  confirmAction(
+    t('confirm.replaceExisting.title'),
+    t('confirm.replaceExisting.body', { name }),
+    onConfirm,
+    undefined,
+    undefined,
+    t('confirm.replaceExisting.label')
+  );
+}
+
+// Creates the channel and closes the dialog when it worked. A failure that
+// is caused by an existing channel with the same name is asked about: the
+// user may replace the old channel (only once, so the dialog cannot repeat
+// itself).
+async function doCreate(name: string, replaceExisting: boolean) {
   try {
     await store.createChannel(
-      newChannel.value.name,
+      name,
       newChannel.value.localDataFolder || undefined,
-      newChannel.value.description.trim() || undefined
+      newChannel.value.description.trim() || undefined,
+      replaceExisting
     );
     showToast(t('toast.created'));
     // Only close this dialog - a global "click every dismiss button" would also
@@ -132,8 +154,31 @@ async function createChannel() {
     (document.querySelector('#createModal [data-bs-dismiss="modal"]') as HTMLElement | null)?.click();
     newChannel.value = { name: '', localDataFolder: '', description: '' };
   } catch (err) {
-    showToast(t('toast.createFailed', { error: errorText(err) }), true);
+    const text = errorText(err);
+    // The backend refused because another channel carries the same name -
+    // the list of the renderer can be out of date, so the conflict is asked
+    // about as well.
+    if (!replaceExisting && text.toLowerCase().includes('already exists')) {
+      askToReplace(name, () => { void doCreate(name, true); });
+      return;
+    }
+    showToast(t('toast.createFailed', { error: text }), true);
   }
+}
+
+async function createChannel() {
+  if (!newChannel.value.name.trim()) {
+    showToast(t('toast.nameRequired'), true);
+    return;
+  }
+  const name = newChannel.value.name.trim();
+  // The channel is not created before the user knows that the old one with
+  // the same name is replaced.
+  if (hasChannelNamed(name)) {
+    askToReplace(name, () => { void doCreate(name, true); });
+    return;
+  }
+  await doCreate(name, false);
 }
 
 async function joinChannel() {

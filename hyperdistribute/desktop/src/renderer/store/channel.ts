@@ -167,10 +167,23 @@ export const useChannelStore = defineStore('channel', () => {
     channels.value = result as ChannelInfo[];
   }
 
-  async function createChannel(name: string, localDataFolder?: string, description?: string) {
+  // Creates a channel. A channel with the same name is only replaced when
+  // replaceExisting is true - the backend refuses the second channel with
+  // the same name otherwise (the names are compared without the case).
+  async function createChannel(
+    name: string,
+    localDataFolder?: string,
+    description?: string,
+    replaceExisting = false
+  ) {
     const electron = getElectron();
     if (!electron) throw new Error('IPC not available');
-    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, { name, localDataFolder, description });
+    const result = await electron.ipcRenderer.invoke(IPC_CHANNELS.CHANNEL_CREATE, {
+      name,
+      localDataFolder,
+      description,
+      replaceExisting,
+    });
     channels.value = result as ChannelInfo[];
   }
 

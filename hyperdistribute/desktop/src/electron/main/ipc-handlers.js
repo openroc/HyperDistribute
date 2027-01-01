@@ -99,14 +99,20 @@ export async function setupIpcHandlers({ getMainWindow, isTrustedIpcSender, chan
 
     handle(IPC_CHANNELS.CHANNEL_LIST, async () => channelService.getStatusSnapshot());
 
-    handle(IPC_CHANNELS.CHANNEL_CREATE, async (event, { name, localDataFolder, description }) => {
+    // Creates a channel. A channel with the same name may only be replaced
+    // when the renderer asks for it explicitly (replaceExisting) - the
+    // backend refuses a second channel with the same name otherwise, because
+    // the two would share the same folder.
+    handle(IPC_CHANNELS.CHANNEL_CREATE, async (event, { name, localDataFolder, description, replaceExisting }) => {
       const validationError = validateChannelPayload({ name, localDataFolder }, ['name']);
       if (validationError) throw new Error(validationError);
       const descriptionError = validateChannelDescription(description);
       if (descriptionError) throw new Error(descriptionError);
       // The backend reports why a channel could not be created - the error
       // must reach the user instead of being swallowed.
-      const result = await channelService.createChannel(name, localDataFolder, description);
+      const result = await channelService.createChannel(name, localDataFolder, description, {
+        replaceExisting: !!replaceExisting,
+      });
       if (!result || result.ok !== true) {
         throw new Error((result && result.error) || `Could not create channel "${name}"`);
       }
@@ -138,7 +144,12 @@ export async function setupIpcHandlers({ getMainWindow, isTrustedIpcSender, chan
     handle(IPC_CHANNELS.CHANNEL_DELETE, async (event, { id }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
-      await channelService.deleteChannel(id);
+      // The backend reports why the channel could not be deleted - the
+      // failure must reach the renderer instead of being swallowed.
+      const result = await channelService.deleteChannel(id);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not delete channel "${id}"`);
+      }
       return channelService.getStatusSnapshot();
     });
 
@@ -263,7 +274,12 @@ export async function setupIpcHandlers({ getMainWindow, isTrustedIpcSender, chan
     handle(IPC_CHANNELS.CHANNEL_CLEAR, async (event, { id, clearType }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
-      await channelService.clearChannelData(id, clearType);
+      // The backend reports why the data could not be cleared - the failure
+      // must reach the renderer instead of being swallowed.
+      const result = await channelService.clearChannelData(id, clearType);
+      if (!result || result.ok !== true) {
+        throw new Error((result && result.error) || `Could not clear the data of channel "${id}"`);
+      }
     });
 
     handle(IPC_CHANNELS.CHANNEL_ADD_FILE, async (event, { id, fileName, content }) => {

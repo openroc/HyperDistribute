@@ -127,6 +127,7 @@ TUI commands:
 | Command | Description |
 |---------|-------------|
 | `create <name> [folder]` | Create a channel and become its writer |
+| `create <name> --replace` | Replace a channel that already carries the name (the old storage is kept aside) |
 | `join <id> [folder]` | Join an existing channel as reader |
 | `start <id>` | Start a channel (join the swarm, begin syncing) |
 | `stop <id>` | Stop a channel and release all resources |
@@ -134,7 +135,7 @@ TUI commands:
 | `delete <id>` | Delete a channel and its stored data |
 | `info <id>` | Show detailed information about a channel |
 | `list` | List all known channels |
-| `set-data-path <path>` | Change the data directory (persisted) |
+| `set-data-path <path>` | Change the data directory (persisted; the channels move with it) |
 | `exit` | Quit cleanly (running channels are restored on next launch) |
 
 ### Run the desktop app
@@ -166,7 +167,7 @@ The backend is also usable without the TUI:
 
 ```bash
 cd hyperdistribute/backend
-node src/main.cjs --create-channel <name>
+node src/main.cjs --create-channel <name> [--replace]
 node src/main.cjs --start-channel  <channelId>   # stays in the foreground
 node src/main.cjs --join-channel   <channelId>   # stays in the foreground
 node src/main.cjs --leave-channel  <channelId>
@@ -180,6 +181,17 @@ node src/main.cjs --daemon                # no screen: keeps the saved state run
 service and exit. `--start/--join` keep running in the foreground and shut down
 gracefully on `Ctrl-C` — the channel is stopped, `wasRunning` is recorded and the
 storage lock is released.
+
+`--create-channel` refuses a name that another channel already carries — the
+names are compared without the case, because on Windows `Photos` and `photos`
+are the same folder. `--replace` replaces that channel: the old one is stopped,
+its storage is kept aside (`.replaced-<timestamp>`) and never deleted. The TUI
+asks for the same confirmation.
+
+`--set-data-path` moves the existing channels along: their storage and their
+local folder are moved into the new directory and the configuration follows
+them. A migration that fails changes nothing — the data directory stays where
+it was.
 
 The same mode is available as `npm run daemon` inside `hyperdistribute/backend`.
 
@@ -355,6 +367,14 @@ xattr -cr /Applications/HyperDistribute.app
   sibling directory with a common name prefix cannot be reached.
 - A storage that is locked by another process is **never** deleted: the error is
   reported and the channel's data and configuration are kept.
+- The local folder of a channel may not be the data directory, the storage of a
+  channel or the local folder of another channel — neither in one direction nor
+  in the other. Two channels that shared a folder would delete each other's
+  files, and a local folder that reached into a storage would empty it.
+- The reader tracks the files that came from the channel drive and only those
+  are removed when they disappear from the drive. A folder of the drive is
+  never deleted recursively, so the files that the user has put into it
+  survive the deletion propagation.
 - Channel content is stored in Hypercore and encrypted with the channel key.
   Readers are given the channel's public key only — the write key lives in the
   writer's own Corestore storage — so a reader cannot author content even at the

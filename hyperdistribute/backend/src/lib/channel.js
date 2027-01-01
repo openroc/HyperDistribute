@@ -1,7 +1,7 @@
 // backend/src/lib/channel.js
 
 const fs = require('fs');
-const { join, dirname, resolve } = require('path');
+const { join, dirname, resolve, relative, isAbsolute } = require('path');
 const { EventEmitter } = require('events');
 
 const Hyperdrive = require('hyperdrive');
@@ -114,10 +114,39 @@ async function getFolderSize(folder) {
 }
 
 // Removes everything inside a directory but keeps the directory itself.
-function clearDirectoryContents(dir) {
-  if (!dir || !fs.existsSync(dir)) return;
-  for (const name of fs.readdirSync(dir)) {
-    fs.rmSync(join(dir, name), { recursive: true, force: true });
+//
+// The folder is only emptied when that is safe. A folder that *is* the data
+// directory, a folder that contains the data directory or a drive root would
+// take the storages of the channels with it - emptying such a folder is
+// refused instead of performed.
+//
+// The result is reported: a caller that empties a folder has to know whether
+// it really happened - a silently ignored failure would leave the user with
+// a "deleted" folder that is still full.
+function clearDirectoryContents(dir, dataPath) {
+  if (!dir) return { ok: false, error: 'No local folder was given.' };
+  const target = resolve(dir);
+  if (dataPath) {
+    const data = resolve(dataPath);
+    if (target === data) {
+      return { ok: false, error: `Refusing to empty the data directory ${target}.` };
+    }
+    if (isPathInside(target, data)) {
+      return { ok: false, error: `Refusing to empty ${target} - it contains the data directory ${data}.` };
+    }
+  }
+  // The root of a drive (C:\, /, ...) is never emptied.
+  if (dirname(target) === target) {
+    return { ok: false, error: `Refusing to empty the drive root ${target}.` };
+  }
+  if (!fs.existsSync(target)) return { ok: true };
+  try {
+    for (const name of fs.readdirSync(target)) {
+      fs.rmSync(join(target, name), { recursive: true, force: true });
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `The folder ${target} could not be emptied: ${err.message}` };
   }
 }
 
@@ -171,14 +200,148 @@ class ChannelService extends EventEmitter {
   }
 
   // Changes the data directory and persists it in the config.
-  setDataPath(dataPath) {
+  //
+  // The channels that already exist move with it: their storage and their
+  // local folder live below the data directory. A data directory that is
+  // changed without moving them would leave every channel pointing at a
+  // folder that is not used any more - the next start would create new and
+  // empty storages, and the old ones would be lost.
+  //
+  // The migration is all or nothing: when a folder cannot be moved, the
+  // folders that were already moved are moved back and the data directory
+  // stays where it was.
+  async setDataPath(dataPath) {
     if (!dataPath) return false;
+    const newDataPath = getDataPath({ data_path: dataPath });
+    const oldDataPath = resolve(this.dataPath);
+    if (newDataPath === oldDataPath) {
+      this.cfg.data_path = dataPath;
+      saveConfig(this.cfg);
+      this.log(`Data path set to: ${this.dataPath}`);
+      return true;
+    }
+
+    // A running channel holds a lock on its storage - the folder cannot be
+    // moved while the channel runs.
+    for (const id of [...this.instances.keys()]) {
+      await this._awaitStartChain(id);
+      await this._stopChannelSafely(id);
+    }
+
+    try {
+      ensureDir(newDataPath);
+    } catch (err) {
+      this.log(`The data directory ${newDataPath} could not be created: ${err.message}`);
+      return false;
+    }
+
+    const moves = [];
+    for (const [id, info] of Object.entries(this.cfg.channels || {})) {
+      if (info.storage) moves.push({ id, kind: 'storage', from: info.storage, previous: info.storage });
+      if (info.localDataFolder) moves.push({ id, kind: 'local', from: info.localDataFolder, previous: info.localDataFolder });
+    }
+    // The manifests describe the content of the drives - they belong to the
+    // data directory and move with it.
+    moves.push({ id: null, kind: 'manifests', from: join(oldDataPath, 'manifests'), previous: null });
+
+    const done = [];
+    for (const move of moves) {
+      const from = resolve(move.from);
+      // Only the folders that belong to the old data directory move. A local
+      // folder that the user has put somewhere else stays where it is.
+      if (from === oldDataPath || !isPathInside(oldDataPath, from)) continue;
+      const to = join(newDataPath, relative(oldDataPath, from));
+      const result = this._moveFolder(from, to);
+      if (!result.ok) {
+        // Everything that was already moved goes back - the data directory
+        // stays where it was and nothing is lost.
+        this._undoFolderMoves(done);
+        const error = `The data directory could not be changed: ${result.error}`;
+        this.log(error);
+        return false;
+      }
+      done.push({ from, to, move });
+    }
+
+    // The configuration follows the folders.
+    for (const entry of done) {
+      if (!entry.move.id) continue;
+      const info = this.cfg.channels[entry.move.id];
+      const inst = this.instances.get(entry.move.id);
+      if (entry.move.kind === 'storage') {
+        if (info) info.storage = entry.to;
+        if (inst) inst.storage = entry.to;
+      } else if (entry.move.kind === 'local') {
+        if (info) info.localDataFolder = entry.to;
+        if (inst) inst.localDataFolder = entry.to;
+      }
+    }
+
     this.cfg.data_path = dataPath;
-    saveConfig(this.cfg);
-    this.dataPath = getDataPath(this.cfg);
+    if (saveConfig(this.cfg) === false) {
+      // The folders were moved but the configuration could not be written -
+      // the channels would not be found after a restart. Everything goes
+      // back to where it was.
+      for (const entry of done) {
+        if (!entry.move.id) continue;
+        const info = this.cfg.channels[entry.move.id];
+        const inst = this.instances.get(entry.move.id);
+        if (entry.move.kind === 'storage') {
+          if (info) info.storage = entry.move.previous;
+          if (inst) inst.storage = entry.move.previous;
+        } else if (entry.move.kind === 'local') {
+          if (info) info.localDataFolder = entry.move.previous;
+          if (inst) inst.localDataFolder = entry.move.previous;
+        }
+      }
+      this._undoFolderMoves(done);
+      this.log('The configuration could not be written - the data directory was not changed.');
+      return false;
+    }
+
+    this.dataPath = newDataPath;
     ensureDir(this.dataPath);
     this.log(`Data path set to: ${this.dataPath}`);
     return true;
+  }
+
+  // Moves a folder. A rename is the fast path; a copy is used when the two
+  // folders are on different drives.
+  _moveFolder(from, to) {
+    if (!fs.existsSync(from)) return { ok: true };
+    try {
+      ensureDir(dirname(to));
+      fs.renameSync(from, to);
+      return { ok: true };
+    } catch (err) {
+      if (err.code !== 'EXDEV') {
+        return { ok: false, error: `the folder ${from} could not be moved to ${to}: ${err.message}` };
+      }
+    }
+    // Different drives: a rename is not possible, so the folder is copied
+    // and the old one is removed afterwards.
+    try {
+      fs.cpSync(from, to, { recursive: true, force: false, errorOnExist: true });
+    } catch (err) {
+      return { ok: false, error: `the folder ${from} could not be copied to ${to}: ${err.message}` };
+    }
+    try {
+      fs.rmSync(from, { recursive: true, force: true });
+    } catch (err) {
+      // The copy is there - the old folder stays behind as a copy of it.
+      return { ok: false, error: `the folder ${from} was copied to ${to} but the old folder could not be removed: ${err.message}` };
+    }
+    return { ok: true };
+  }
+
+  // Moves the folders of a failed migration back to where they were.
+  _undoFolderMoves(done) {
+    for (const entry of [...done].reverse()) {
+      const result = this._moveFolder(entry.to, entry.from);
+      if (!result.ok) {
+        this.log(`Could not move ${entry.to} back to ${entry.from}: ${result.error}`);
+      }
+    }
   }
 
   async initialize() {
@@ -599,7 +762,7 @@ class ChannelService extends EventEmitter {
 
   // ========== Channel CRUD ==========
 
-  async createChannel(name, localDataFolder, description) {
+  async createChannel(name, localDataFolder, description, options) {
     const channelName = typeof name === 'string' ? name.trim() : '';
     const normalizedDescription = normalizeChannelDescription(description);
     if (!normalizedDescription.ok) {
@@ -614,20 +777,66 @@ class ChannelService extends EventEmitter {
       return { ok: false, error: nameError };
     }
 
-    // A channel with the same name is replaced. The old instance is stopped
-    // and its storage is kept (renamed aside) instead of being deleted:
-    // creating a same-name channel must never destroy the previous channel's
-    // data irrecoverably. The kept path is logged for recovery.
+    // A channel with the same name is never replaced silently. The old
+    // channel is stopped, its storage is kept aside and the new channel gets
+    // a new identity - the user would lose the old channel without ever
+    // being asked for it. The replacement therefore needs the explicit
+    // consent of the caller.
+    //
+    // The names are compared without the case: on Windows "Photos" and
+    // "photos" are the same folder, and two channels that carry such a name
+    // would share it.
+    const replaceExisting = !!(options && options.replaceExisting === true);
     const sameNameIds = [];
+    const wanted = channelName.toLowerCase();
     for (const [id, inst] of this.instances) {
-      if (inst.name === channelName) sameNameIds.push(id);
+      if (String(inst.name || '').toLowerCase() === wanted) sameNameIds.push(id);
     }
     for (const [configId, configInfo] of Object.entries(this.cfg.channels)) {
-      if (configInfo.name === channelName && !sameNameIds.includes(configId)) {
+      if (String(configInfo.name || '').toLowerCase() === wanted && !sameNameIds.includes(configId)) {
         sameNameIds.push(configId);
       }
     }
+    if (sameNameIds.length > 0 && !replaceExisting) {
+      const error = `A channel with the name "${channelName}" already exists.`;
+      this.log(`createChannel rejected: ${error}`);
+      return { ok: false, error, conflict: { id: sameNameIds[0], name: channelName } };
+    }
 
+    // The folder of a replaced channel is not used again: the old files are
+    // still in it and the new channel would sync them as its own content.
+    const replacedFolders = [];
+    for (const oldId of sameNameIds) {
+      const oldInst = this.instances.get(oldId);
+      const oldConfig = this.cfg.channels[oldId];
+      const oldFolder = (oldInst && oldInst.localDataFolder) || (oldConfig && oldConfig.localDataFolder);
+      if (oldFolder) replacedFolders.push(oldFolder);
+    }
+
+    // The local folder is resolved and checked *before* the old channel is
+    // touched: a channel that cannot be created must not cost the user the
+    // channel that is already there.
+    if (!localDataFolder) {
+      localDataFolder = this._pickDefaultLocalDataFolder(channelName, replacedFolders);
+    } else {
+      const resolved = this._resolveLocalDataFolder(localDataFolder);
+      if (!resolved.ok) {
+        this.log(`createChannel rejected: ${resolved.error}`);
+        return { ok: false, error: resolved.error };
+      }
+      localDataFolder = resolved.path;
+    }
+    const overlapError = this._checkLocalDataFolder(localDataFolder, sameNameIds);
+    if (overlapError) {
+      this.log(`createChannel rejected: ${overlapError}`);
+      return { ok: false, error: overlapError };
+    }
+
+    // The old channel is replaced: it is stopped, its storage is kept
+    // (renamed aside) instead of being deleted - a same-name channel must
+    // never destroy the previous channel's data irrecoverably. The kept path
+    // is logged for recovery.
+    const renamed = [];
     for (const oldId of sameNameIds) {
       const oldInst = this.instances.get(oldId);
       const oldConfig = this.cfg.channels[oldId];
@@ -639,9 +848,23 @@ class ChannelService extends EventEmitter {
         const kept = `${oldStorage}.replaced-${Date.now()}`;
         try {
           fs.renameSync(oldStorage, kept);
+          renamed.push({ from: oldStorage, to: kept });
           this.log(`Old storage of channel "${channelName}" kept at ${kept}`);
         } catch (err) {
-          this.log(`Could not move old storage of channel "${channelName}" aside (${err.message}). It was left in place, not deleted.`);
+          // The storage could not be moved aside. Nothing is deleted then:
+          // the storage that was already moved goes back, the old channel
+          // keeps its configuration and its data and the new channel is not
+          // created.
+          for (const back of [...renamed].reverse()) {
+            try {
+              fs.renameSync(back.to, back.from);
+            } catch (rollbackError) {
+              this.log(`Could not move ${back.to} back to ${back.from}: ${rollbackError.message}`);
+            }
+          }
+          const error = `The old storage of the channel "${channelName}" could not be moved aside (${err.message}). The channel was not replaced and nothing was deleted.`;
+          this.log(error);
+          return { ok: false, error };
         }
       }
       if (oldInst) {
@@ -654,25 +877,6 @@ class ChannelService extends EventEmitter {
       }
     }
 
-    if (!localDataFolder) {
-      localDataFolder = this._pickDefaultLocalDataFolder(channelName);
-    } else {
-      // Sanitize user-provided localDataFolder
-      if (!require('path').isAbsolute(localDataFolder)) {
-        // Relative path: resolve inside dataPath
-        localDataFolder = join(this.dataPath, localDataFolder);
-        localDataFolder = require('path').resolve(localDataFolder);
-        // Only check boundary for relative paths (security: prevent ../ traversal)
-        if (!isPathInside(this.dataPath, localDataFolder)) {
-          const error = `The local data folder must be inside ${this.dataPath}`;
-          this.log(error);
-          return { ok: false, error };
-        }
-      } else {
-        // Absolute path: use as-is (user explicitly chose this location)
-        localDataFolder = require('path').resolve(localDataFolder);
-      }
-    }
     ensureDir(localDataFolder);
 
     try {
@@ -740,21 +944,48 @@ class ChannelService extends EventEmitter {
     }
   }
 
+  // Removes the storage folder of a channel.
+  //
+  // A locked storage means another process is using it - the data may not be
+  // deleted then. The failure is reported instead of being swallowed: a
+  // channel whose storage could not be removed must keep its configuration,
+  // or the folder would stay on the disk with no way to reach it.
+  _removeStorageFolder(folder) {
+    if (!folder) return { ok: true };
+    if (!fs.existsSync(folder)) return { ok: true };
+    try {
+      fs.rmSync(folder, { recursive: true, force: true });
+      return { ok: true };
+    } catch (err) {
+      if (isStorageLockError(err)) {
+        return { ok: false, locked: true, error: `The storage ${folder} is in use by another process and was not deleted.` };
+      }
+      return { ok: false, error: `The storage ${folder} could not be deleted: ${err.message}` };
+    }
+  }
+
   async deleteChannel(id) {
     if (!this.instances.has(id)) {
       this.log(`Channel "${id}" does not exist.`);
-      return;
+      return { ok: false, error: `Channel "${id}" does not exist.` };
     }
 
+    // A start that is still running is finished first: the storage of a
+    // channel that is starting is locked, and the deletion would fail.
+    await this._awaitStartChain(id);
     await this._stopChannelSafely(id);
+
     const inst = this.instances.get(id);
     const storageFolder = inst.storage;
 
-    try {
-      if (fs.existsSync(storageFolder)) {
-        fs.rmSync(storageFolder, { recursive: true, force: true });
-      }
-    } catch (_) { }
+    const removed = this._removeStorageFolder(storageFolder);
+    if (!removed.ok) {
+      // The channel stays: a channel whose storage was not deleted must
+      // keep its configuration, or the folder would stay on the disk with
+      // no way to reach it.
+      this.log(`The channel "${inst.name}" was not deleted: ${removed.error}`);
+      return { ok: false, error: removed.error };
+    }
 
     this.instances.delete(id);
     delete this.cfg.channels[id];
@@ -766,6 +997,7 @@ class ChannelService extends EventEmitter {
     saveConfig(this.cfg);
 
     this.log(`Deleted channel: ${inst.name} (${id})`);
+    return { ok: true };
   }
 
   async startChannel(id) {
@@ -1225,19 +1457,21 @@ class ChannelService extends EventEmitter {
       localDataFolder = join(this.dataPath, `reader_${id.slice(0, 8)}`);
     } else {
       // Sanitize user-provided localDataFolder
-      if (!require('path').isAbsolute(localDataFolder)) {
-        // Relative path: resolve inside dataPath
-        localDataFolder = join(this.dataPath, localDataFolder);
-        localDataFolder = require('path').resolve(localDataFolder);
-        // Only check boundary for relative paths (security: prevent ../ traversal)
-        if (!isPathInside(this.dataPath, localDataFolder)) {
-          this.log(`localDataFolder must be inside ${this.dataPath}`);
-          return false;
-        }
-      } else {
-        // Absolute path: use as-is (user explicitly chose this location)
-        localDataFolder = require('path').resolve(localDataFolder);
+      const resolved = this._resolveLocalDataFolder(localDataFolder);
+      if (!resolved.ok) {
+        this.log(resolved.error);
+        return false;
       }
+      localDataFolder = resolved.path;
+    }
+    // The folder may not be the data directory, the storage of a channel or
+    // the local folder of another channel: two channels that share a folder
+    // would delete each other's files. The local folder of this channel is
+    // allowed - a reader that is joined a second time keeps its folder.
+    const overlapError = this._checkLocalDataFolder(localDataFolder, [id], 'local');
+    if (overlapError) {
+      this.log(overlapError);
+      return false;
     }
     ensureDir(localDataFolder);
     inst.localDataFolder = localDataFolder;
@@ -1494,8 +1728,23 @@ class ChannelService extends EventEmitter {
         // A link is unlinked, never deleted recursively: a recursive delete
         // would follow the link and could remove a folder outside of the
         // channel folder.
-        if (stat.isSymbolicLink()) fs.unlinkSync(target);
-        else fs.rmSync(target, { recursive: true, force: true });
+        if (stat.isSymbolicLink()) {
+          fs.unlinkSync(target);
+        } else if (stat.isDirectory()) {
+          // A directory is never removed recursively: the files that the
+          // user has put into it himself would be deleted with it. An empty
+          // directory that the drive does not know any more is removed, a
+          // directory that still holds files is kept.
+          if (fs.readdirSync(target).length === 0) {
+            fs.rmdirSync(target);
+            this.log(`  reader sync: removed deleted folder ${rel}`);
+          } else {
+            this.log(`  reader sync: kept the folder ${rel} - it still holds files`);
+          }
+          continue;
+        } else {
+          fs.rmSync(target, { recursive: false, force: true });
+        }
         this.log(`  reader sync: removed deleted file ${rel}`);
       } catch (err) {
         if (err.code !== 'ENOENT') {
@@ -1509,13 +1758,20 @@ class ChannelService extends EventEmitter {
 
   // The paths of the drive. Returns null when the drive could not be read -
   // a partial list must never be used to delete local files.
+  //
+  // Only the files are listed. A directory of the drive is not a file that
+  // can be deleted - a recursive delete of the directory would also delete
+  // the files that the user has put into it himself.
   async _listDrivePaths(drive) {
     const paths = new Set();
     try {
       for await (const entry of drive.list('/')) {
-        const key = typeof entry === 'object' ? entry.key : entry;
-        if (!key) continue;
-        const rel = String(key).replace(/^[/\\]+/, '');
+        if (!entry || !entry.key) continue;
+        // An entry without a blob is a directory - only the files are part
+        // of the manifest.
+        const blob = entry.value ? entry.value.blob : null;
+        if (!blob) continue;
+        const rel = String(entry.key).replace(/^[/\\]+/, '').replace(/[/\\]+$/, '');
         if (rel) paths.add(rel);
       }
     } catch (err) {
@@ -1604,20 +1860,24 @@ class ChannelService extends EventEmitter {
     await this._stopChannelSafely(id);
 
     if (deleteLocalData) {
-      try {
-        clearDirectoryContents(inst.localDataFolder);
-        this.log(`Cleared local data: ${inst.localDataFolder}`);
-      } catch (err) {
-        this.log(`Failed to clear local data ${inst.localDataFolder}: ${err.message}`);
+      // The local folder is emptied first. When that fails the channel stays
+      // - a channel that is gone while its folder is still full would be a
+      // lie about what happened on the disk.
+      const cleared = clearDirectoryContents(inst.localDataFolder, this.dataPath);
+      if (!cleared.ok) {
+        this.log(`The channel "${inst.name}" was not left: ${cleared.error}`);
+        return { ok: false, error: cleared.error };
       }
-      try {
-        if (inst.storage && fs.existsSync(inst.storage)) {
-          fs.rmSync(inst.storage, { recursive: true, force: true });
-          this.log(`Cleared storage: ${inst.storage}`);
-        }
-      } catch (err) {
-        this.log(`Failed to clear storage ${inst.storage}: ${err.message}`);
+      this.log(`Cleared local data: ${inst.localDataFolder}`);
+
+      const removed = this._removeStorageFolder(inst.storage);
+      if (!removed.ok) {
+        // The storage is still there - the channel keeps its configuration,
+        // or the folder would stay on the disk with no way to reach it.
+        this.log(`The channel "${inst.name}" was not left: ${removed.error}`);
+        return { ok: false, error: removed.error };
       }
+      this.log(`Cleared storage: ${inst.storage}`);
     }
 
     this.instances.delete(id);
@@ -1637,32 +1897,40 @@ class ChannelService extends EventEmitter {
     return { ok: true };
   }
 
+  // Clears the storage and/or the local folder of a channel.
+  //
+  // The channel is stopped first: the storage of a running channel is
+  // locked by Corestore, and deleting it would fail - or worse, it would
+  // delete the files while they are in use.
   async clearChannelData(id, clearType) {
     const inst = this.instances.get(id);
-    if (!inst) return;
+    if (!inst) return { ok: false, error: 'Channel not found' };
+
+    await this._awaitStartChain(id);
+    await this._stopChannelSafely(id);
 
     if (clearType === 'all' || clearType === 'storage') {
-      try {
-        if (inst.storage && fs.existsSync(inst.storage)) {
-          fs.rmSync(inst.storage, { recursive: true, force: true });
-        }
-        ensureDir(inst.storage);
-        // The manifest describes the content of the drive - it is invalid now.
-        this._resetManifest(id);
-        this.log(`Cleared storage: ${inst.storage}`);
-      } catch (err) {
-        this.log(`Failed to clear storage ${inst.storage}: ${err.message}`);
+      const removed = this._removeStorageFolder(inst.storage);
+      if (!removed.ok) {
+        this.log(`Failed to clear storage ${inst.storage}: ${removed.error}`);
+        return { ok: false, error: removed.error };
       }
+      ensureDir(inst.storage);
+      // The manifest describes the content of the drive - it is invalid now.
+      this._resetManifest(id);
+      this.log(`Cleared storage: ${inst.storage}`);
     }
 
     if (clearType === 'all' || clearType === 'local') {
-      try {
-        clearDirectoryContents(inst.localDataFolder);
-        this.log(`Cleared local data: ${inst.localDataFolder}`);
-      } catch (err) {
-        this.log(`Failed to clear local data ${inst.localDataFolder}: ${err.message}`);
+      const cleared = clearDirectoryContents(inst.localDataFolder, this.dataPath);
+      if (!cleared.ok) {
+        this.log(`Failed to clear local data ${inst.localDataFolder}: ${cleared.error}`);
+        return { ok: false, error: cleared.error };
       }
+      this.log(`Cleared local data: ${inst.localDataFolder}`);
     }
+
+    return { ok: true };
   }
 
   listChannels() {
@@ -1807,6 +2075,87 @@ class ChannelService extends EventEmitter {
     return { ok: true, name: value };
   }
 
+  // Turns the folder of a channel into an absolute path.
+  //
+  // A relative path is resolved inside the data directory - it may not leave
+  // it. An absolute path is used as it is: the user has chosen that place
+  // on purpose.
+  _resolveLocalDataFolder(folder) {
+    const raw = String(folder || '');
+    if (!isAbsolute(raw)) {
+      const resolved = resolve(join(this.dataPath, raw));
+      if (!isPathInside(this.dataPath, resolved)) {
+        return { ok: false, error: `The local data folder must be inside ${this.dataPath}` };
+      }
+      return { ok: true, path: resolved };
+    }
+    return { ok: true, path: resolve(raw) };
+  }
+
+  // The folders that a local folder of a channel may not touch.
+  //
+  // Two channels that share a folder would delete each other's files, and a
+  // local folder that reaches into a storage would empty the storage of the
+  // channel. The data directory itself is not on the list: a local folder
+  // below it is the normal case - it is checked separately.
+  //
+  // `excludeIds` are the channels that are left out, `excludeKind` limits
+  // that to one kind ('storage' or 'local'). A reader that is joined a
+  // second time may use its own local folder again - but never its own
+  // storage.
+  _reservedFolderPaths(excludeIds, excludeKind) {
+    const ids = Array.isArray(excludeIds)
+      ? excludeIds
+      : (excludeIds ? [excludeIds] : []);
+    const reserved = [];
+    const remember = (id, folder, label, kind) => {
+      if (!folder || typeof folder !== 'string') return;
+      if (ids.includes(id) && (!excludeKind || excludeKind === kind)) return;
+      reserved.push({ path: resolve(folder), label });
+    };
+    for (const [id, info] of Object.entries(this.cfg.channels || {})) {
+      remember(id, info.storage, `the storage of the channel ${id}`, 'storage');
+      remember(id, info.localDataFolder, `the local folder of the channel ${id}`, 'local');
+    }
+    for (const [id, inst] of this.instances) {
+      remember(id, inst.storage, `the storage of the channel ${id}`, 'storage');
+      remember(id, inst.localDataFolder, `the local folder of the channel ${id}`, 'local');
+    }
+    return reserved;
+  }
+
+  // Checks a local folder against the reserved folders.
+  //
+  // Returns null when the folder may be used, an error message otherwise.
+  // The comparison goes both ways: a folder that contains a reserved folder
+  // is just as dangerous as a folder that is inside one.
+  _checkLocalDataFolder(folder, excludeIds, excludeKind) {
+    const target = resolve(folder);
+    const data = resolve(this.dataPath);
+    // The data directory holds the storages of all the channels - it may
+    // not be the local folder of a channel, and it may not be inside one
+    // either. A local folder *below* it is the normal case.
+    if (target === data) {
+      return `The local data folder must not be the data directory ${data}.`;
+    }
+    if (isPathInside(target, data)) {
+      return `The local data folder ${target} must not contain the data directory ${data}.`;
+    }
+    for (const entry of this._reservedFolderPaths(excludeIds, excludeKind)) {
+      const other = resolve(entry.path);
+      if (target === other) {
+        return `The local data folder must not be ${entry.label} (${other}).`;
+      }
+      if (isPathInside(target, other)) {
+        return `The local data folder ${target} must not contain ${entry.label} (${other}).`;
+      }
+      if (isPathInside(other, target)) {
+        return `The local data folder ${target} must not be inside ${entry.label} (${other}).`;
+      }
+    }
+    return null;
+  }
+
   // The default local folder of a new channel: `dataPath/<name>`.
   //
   // A rename moves no data - the folder of the renamed channel keeps its
@@ -1821,7 +2170,7 @@ class ChannelService extends EventEmitter {
   //
   // The paths are compared case-insensitively, because on Windows the two
   // spellings are the same directory.
-  _pickDefaultLocalDataFolder(channelName) {
+  _pickDefaultLocalDataFolder(channelName, extraUsed) {
     const used = new Set();
     const remember = (folder) => {
       if (!folder || typeof folder !== 'string') return;
@@ -1829,6 +2178,9 @@ class ChannelService extends EventEmitter {
     };
     for (const inst of this.instances.values()) remember(inst.localDataFolder);
     for (const info of Object.values(this.cfg.channels || {})) remember(info.localDataFolder);
+    // The folders of the channels that are replaced by this one are used as
+    // well - their content is still in them.
+    for (const folder of extraUsed || []) remember(folder);
     const base = join(this.dataPath, channelName);
     let candidate = base;
     let counter = 1;

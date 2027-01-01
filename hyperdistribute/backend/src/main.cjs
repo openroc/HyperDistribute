@@ -18,6 +18,7 @@ program
   .option('--leave-channel <channelId>', 'leave a channel')
   .option('--delete-channel <channelId>', 'delete a channel')
   .option('--set-data-path <path>', 'set data directory path')
+  .option('--replace', 'replace a channel with the same name instead of refusing the creation')
   .action((options) => {});
 
 let log = console.log;
@@ -137,6 +138,7 @@ async function runExit(channelService) {
 const COMMAND_HELP = [
   'Commands:',
   '  create <name> [folder] [--desc <text>]   create a channel (writer)',
+  '      [--replace]                            replace a channel with the same name',
   '  join <id> [folder] [--desc <text>]       join a channel as reader',
   '  start <id>                               start a channel',
   '  stop <id>                                stop a channel',
@@ -415,11 +417,42 @@ async function runTuiCommand(channelService, parts, ask) {
     case 'create': {
       const name = positional[0];
       if (!name) {
-        log('Usage: create <name> [folder] [--desc <text>]');
+        log('Usage: create <name> [folder] [--desc <text>] [--replace]');
         break;
       }
       const { folder, description } = splitNameFolderDescription(positional, options);
-      const result = await channelService.createChannel(name, folder || undefined, description || undefined);
+      // A channel with the same name is never replaced silently: the user
+      // has to say so.
+      let replaceExisting = options.replace === true;
+      let result = await channelService.createChannel(
+        name,
+        folder || undefined,
+        description || undefined,
+        { replaceExisting },
+      );
+      if (result && result.ok !== true && result.conflict) {
+        if (!askUser) {
+          log(`Could not create the channel: ${result.error}`);
+          log('  A channel with the same name exists - "--replace" replaces it.');
+          break;
+        }
+        const go = await askUser(
+          `A channel with the name "${name}" already exists.\n`
+          + '  Replace it? The old channel is stopped, its storage is kept aside and the new channel is created.',
+          false,
+        );
+        if (!go) {
+          log('The channel was not created.');
+          break;
+        }
+        replaceExisting = true;
+        result = await channelService.createChannel(
+          name,
+          folder || undefined,
+          description || undefined,
+          { replaceExisting },
+        );
+      }
       if (!result || result.ok !== true) {
         log(`Could not create the channel: ${result && result.error ? result.error : 'unknown error'}`);
       } else {
@@ -514,7 +547,13 @@ async function runTuiCommand(channelService, parts, ask) {
           break;
         }
       }
-      await channelService.deleteChannel(id);
+      const deleted = await channelService.deleteChannel(id);
+      if (!deleted || deleted.ok !== true) {
+        // The channel keeps its configuration when its storage could not be
+        // deleted - the folder would be an orphan otherwise.
+        log(`The channel was not deleted: ${deleted && deleted.error ? deleted.error : 'unknown error'}`);
+        break;
+      }
       log(`Deleted the channel "${name}".`);
       break;
     }
@@ -847,7 +886,7 @@ async function runTuiCommand(channelService, parts, ask) {
         log('Usage: set-data-path <path>');
         break;
       }
-      const ok = channelService.setDataPath(target);
+      const ok = await channelService.setDataPath(target);
       log(ok
         ? `The data directory is now: ${target}`
         : `The data directory could not be set: ${target}`);
@@ -1035,8 +1074,12 @@ async function main() {
   // that are started again use the data path of the command and not the one
   // that was in the configuration. The channels themselves always come from
   // the configuration file - the data path does not decide which ones run.
+  //
+  // The channels that already exist move with the data path: their storage
+  // and their local folder are moved into the new directory and the
+  // configuration follows them. A migration that fails changes nothing.
   if (args.setDataPath) {
-    channelService.setDataPath(args.setDataPath);
+    await channelService.setDataPath(args.setDataPath);
   }
 
   await channelService.initialize();
@@ -1060,9 +1103,23 @@ async function main() {
   }
 
   if (args.createChannel) {
-    await channelService.createChannel(args.createChannel);
+    // "--replace" replaces a channel with the same name. Without it the
+    // command fails and the existing channel stays as it is.
+    await channelService.createChannel(
+      args.createChannel,
+      undefined,
+      undefined,
+      { replaceExisting: args.replace === true },
+    );
   } else if (args.deleteChannel) {
-    await channelService.deleteChannel(args.deleteChannel);
+    const deleted = await channelService.deleteChannel(args.deleteChannel);
+    if (!deleted || deleted.ok !== true) {
+      console.error(deleted && deleted.error
+        ? deleted.error
+        : `Could not delete the channel "${args.deleteChannel}".`);
+      await channelService.close();
+      process.exit(1);
+    }
   } else if (args.leaveChannel) {
     // The channel is left for good - the local copy of the content is kept,
     // the same way the desktop application does it.
