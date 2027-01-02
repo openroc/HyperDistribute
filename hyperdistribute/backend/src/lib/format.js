@@ -347,7 +347,10 @@ function formatChannelInfo(info, filter) {
     }
     for (const entry of driveFiles) lines.push(formatFileEntry(entry, false));
     if (info.driveFileCountTruncated) {
-      lines.push('  ... only the first ' + allDriveFiles.length + ' entries are shown');
+      // The real number of the entries of the drive - without it the user
+      // cannot tell whether five entries are all there are.
+      const driveTotal = (info.driveFileCount || 0) + (info.driveDirCount || 0);
+      lines.push('  ... only the first ' + allDriveFiles.length + ' of ' + driveTotal + ' entries are shown');
     }
     if (!driveFiles.length) {
       lines.push(needle ? '  (no entry matches the filter)' : '  (the channel drive is empty)');

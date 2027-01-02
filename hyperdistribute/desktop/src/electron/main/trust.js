@@ -11,19 +11,33 @@
 import { join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 
+// The origin of the dev server of the renderer.
+//
+// The dev build loads the renderer from the local Vite server. Only that
+// exact origin is trusted: a page of any other local process - another port,
+// another path, a file:// page - must not get access to the IPC bridge.
+// A trusted sender may create and delete channels and delete files, so the
+// check is done on the whole origin and not only on the host name.
+export const DEV_APP_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
 // The URLs the application itself uses.
 //
 // In the development build the renderer comes from the local dev server, in
 // the packaged build from the dist folder of the app.
 export function isAppUrl(url, options) {
-  const { isDev, appPath } = options || {};
+  const { isDev, appPath, devOrigins } = options || {};
   if (typeof url !== 'string' || !url) return false;
 
   if (isDev) {
+    const allowed = Array.isArray(devOrigins) && devOrigins.length > 0
+      ? devOrigins
+      : DEV_APP_ORIGINS;
     try {
       const parsed = new URL(url);
-      return parsed.protocol === 'http:'
-        && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      return allowed.includes(parsed.origin);
     } catch (_) {
       return false;
     }

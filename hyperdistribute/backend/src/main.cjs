@@ -699,7 +699,14 @@ async function runTuiCommand(channelService, parts, ask) {
       break;
     }
     case 'set-name': {
-      const wanted = positional[0];
+      // The name is taken from the raw tokens of the command and not from
+      // the parsed ones: a name may contain spaces and it may start with
+      // "--" - it is a name and not a list of options.
+      const rawArgs = parts.slice(1);
+      const idIndex = rawArgs.findIndex(
+        (token) => typeof token === 'string' && !token.startsWith('--')
+      );
+      const wanted = idIndex >= 0 ? rawArgs[idIndex] : undefined;
       if (!wanted) {
         log('Usage: set-name <id> <name>');
         break;
@@ -707,8 +714,11 @@ async function runTuiCommand(channelService, parts, ask) {
       // The id may be shortened - see takeChannelId().
       const id = takeChannelId(wanted);
       if (!id) break;
-      // A name may contain spaces - the rest of the line is the name.
-      const name = positional.slice(1).join(' ');
+      // Everything after the id is the name - exactly as it was typed. A
+      // single "--" marks the end of the options and is dropped.
+      const nameTokens = rawArgs.slice(idIndex + 1);
+      if (nameTokens[0] === '--') nameTokens.shift();
+      const name = nameTokens.join(' ');
       if (!name.trim()) {
         log('Usage: set-name <id> <name>');
         break;

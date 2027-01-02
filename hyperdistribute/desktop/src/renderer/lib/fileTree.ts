@@ -53,7 +53,15 @@ interface InternalNode {
 }
 
 function normalizePath(name: string): string {
-  return String(name || '').replace(/^\/+/, '').replace(/\/+$/, '');
+  const raw = String(name || '').replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!raw) return '';
+  // The path must stay inside the root of the channel: empty and "." segments
+  // are dropped and a ".." segment is removed as well, so no entry can point
+  // above the root.
+  return raw
+    .split('/')
+    .filter((part) => part && part !== '.' && part !== '..')
+    .join('/');
 }
 
 function createInternal(name: string, path: string, isDir: boolean): InternalNode {
@@ -71,6 +79,12 @@ export function buildFileTree(entries: TreeEntry[]): FileTreeNode[] {
     if (!node) {
       node = createInternal(segment, path, true);
       parent.set(segment, node);
+    } else if (!node.isDir) {
+      // A folder wins over a file with the same name. The node keeps its
+      // children and the size of the file is dropped - the size of a folder
+      // is aggregated from the entries below it.
+      node.isDir = true;
+      node.size = null;
     }
     return node;
   };
@@ -107,6 +121,10 @@ export function buildFileTree(entries: TreeEntry[]): FileTreeNode[] {
     if (!node) {
       node = createInternal(leaf, parentPath ? `${parentPath}/${leaf}` : leaf, false);
       siblings.set(leaf, node);
+    } else if (node.isDir) {
+      // The folder wins over the file: the entries below the folder stay in
+      // the tree and the size of the file is dropped.
+      continue;
     }
     node.isDir = false;
     node.size = typeof entry.size === 'number' ? entry.size : null;

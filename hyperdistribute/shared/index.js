@@ -3,7 +3,18 @@
 // The IPC channel names live in channels.json - that file is the single
 // source of truth for the desktop main process, the preload bridge and the
 // renderer (they all import it, so a channel cannot drift apart any more).
-const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = require('./channels.json');
+//
+// The channels are grouped by their direction: the renderer calls a channel
+// with invoke(), the main process pushes a channel to the renderer. The
+// preload bridge checks every call against the group of its direction.
+const {
+  IPC_CHANNELS,
+  IPC_INVOKE_CHANNELS,
+  IPC_SEND_CHANNELS,
+  IPC_ON_CHANNELS,
+  WINDOW_CHANNELS,
+  LOG_CHANNEL,
+} = require('./channels.json');
 
 /**
  * Channel 角色
@@ -35,6 +46,9 @@ const DEFAULT_DATA_PATH = '~/.hyperdistribute/data';
 
 module.exports = {
   IPC_CHANNELS,
+  IPC_INVOKE_CHANNELS,
+  IPC_SEND_CHANNELS,
+  IPC_ON_CHANNELS,
   WINDOW_CHANNELS,
   LOG_CHANNEL,
   CHANNEL_ROLE,

@@ -13,7 +13,7 @@ const chokidar = require('chokidar');
 
 const { CHANNEL_ROLE, CHANNEL_STATUS, IPC_CHANNELS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
-const { isPathInside, guardLocalDrive } = require('./paths');
+const { isPathInside, guardLocalDrive, resolveSafeFilePath } = require('./paths');
 const { validateChannelName, normalizeChannelDescription } = require('./validate');
 const {
   versionFileMap,
@@ -1233,10 +1233,28 @@ class ChannelService extends EventEmitter {
     }
   }
 
+  // Throws when the storage of a channel is not an absolute path.
+  //
+  // The storage comes from the configuration file, which can be edited by
+  // hand. Corestore opens (and creates) the folder it is given - with a
+  // relative path it would do that in the working directory of the process
+  // and the data of the channel would appear somewhere nobody expects it.
+  _assertStoragePath(id, storage) {
+    if (typeof storage !== 'string' || !storage.trim() || !isAbsolute(storage)) {
+      throw new Error(`The storage of the channel "${id}" is not an absolute path.`);
+    }
+  }
+
   // Opens the drive/swarm resources of a writer channel and enables the
   // local folder -> drive mirroring.
   async _runWriter(id, token) {
     const inst = this.instances.get(id);
+
+    // The storage has to be an absolute path. Corestore opens (and creates)
+    // the folder it is given - with a relative path it would do that in the
+    // working directory of the process, where nobody expects the data of a
+    // channel to appear.
+    this._assertStoragePath(id, inst.storage);
 
     const driveKey = Buffer.from(inst.key, 'hex');
     const corestore = new Corestore(inst.storage);
@@ -1366,6 +1384,9 @@ class ChannelService extends EventEmitter {
   // into the local folder and watches the drive for remote changes.
   async _runReader(id, localDataFolder, token) {
     const inst = this.instances.get(id);
+
+    // The storage has to be an absolute path - see _runWriter().
+    this._assertStoragePath(id, inst.storage);
 
     const driveKey = Buffer.from(inst.key, 'hex');
     const corestore = new Corestore(inst.storage);
@@ -2703,19 +2724,16 @@ class ChannelService extends EventEmitter {
       this.log(`No localDataFolder configured.`);
       return false;
     }
-    // Sanitize fileName to prevent path traversal attacks
-    const safeName = fileName.replace(/^[\/\\]+/, '').replace(/\.\.[\/\\]/g, '');
-    if (!safeName || safeName !== fileName) {
-      this.log(`Invalid file name: ${fileName}`);
+    // The name is checked like every other path of the application: it has
+    // to stay inside the local folder, it must not be a reserved device name
+    // of Windows and it must not point through a link.
+    const safe = resolveSafeFilePath(inst.localDataFolder, fileName);
+    if (!safe.ok) {
+      this.log(`Invalid file name "${fileName}": ${safe.error}`);
       return false;
     }
+    const safeName = safe.segments.join('/');
     try {
-      const filePath = join(inst.localDataFolder, safeName);
-      // Verify path is still inside localDataFolder (defensive)
-      if (!isPathInside(inst.localDataFolder, filePath)) {
-        this.log(`Path traversal attempt detected: ${fileName}`);
-        return false;
-      }
       // Content has to be textual or binary. Anything else (plain objects,
       // ArrayBuffer without a byte offset, ...) used to be written as the
       // literal string "{}" and silently corrupted the file.
@@ -2733,7 +2751,10 @@ class ChannelService extends EventEmitter {
         this.log(`Unsupported content type for file ${safeName}: ${typeof content}`);
         return false;
       }
-      fs.writeFileSync(filePath, payload);
+      // The folders of the name are created when they do not exist yet. They
+      // were checked above - they cannot be links.
+      fs.mkdirSync(dirname(safe.path), { recursive: true });
+      fs.writeFileSync(safe.path, payload);
       this.log(`File added: ${safeName}`);
       // Trigger sync
       await this._syncWriter(id);

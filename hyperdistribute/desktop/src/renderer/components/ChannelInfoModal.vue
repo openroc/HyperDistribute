@@ -255,6 +255,11 @@ const modalEl = ref<HTMLElement | null>(null);
 let infoModal: Modal | null = null;
 let infoRefreshTimer: number | null = null;
 
+// The number of the last request for the channel info. Every load gets a new
+// number and only the response of the newest request is accepted - a slow
+// request must not overwrite a state that is newer than its answer.
+let infoRequestSeq = 0;
+
 // ---------------------------------------------------------------------------
 // The two file trees of the dialog
 // ---------------------------------------------------------------------------
@@ -444,7 +449,21 @@ async function open(ch: ChannelInfo) {
 }
 
 async function loadChannelInfo(id: string) {
-  const fullInfo = await store.getChannelInfo(id, infoLimit.value);
+  // The request gets a new number, so an answer of an older request can be
+  // recognised and dropped.
+  const seq = ++infoRequestSeq;
+  let fullInfo: ChannelInfo | null;
+  try {
+    fullInfo = await store.getChannelInfo(id, infoLimit.value);
+  } catch (err) {
+    // A request that is not the newest one anymore must not report an error
+    // either - its error belongs to a state that does not exist anymore.
+    if (seq !== infoRequestSeq) return;
+    throw err;
+  }
+  // A newer request was started while this one was running: its answer is
+  // the newer one, so this one is dropped.
+  if (seq !== infoRequestSeq) return;
   if (!fullInfo) {
     // The channel does not exist (anymore) - do not open an empty dialog.
     channelInfoData.value = null;

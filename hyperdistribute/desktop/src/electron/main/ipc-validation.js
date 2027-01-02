@@ -50,6 +50,20 @@ export function validateChannelVersion(version) {
   return null;
 }
 
+// The kinds of data that may be cleared from a channel.
+//
+// The value comes from the renderer. A value that is not in this list would
+// clear nothing at all - the user would think the data was deleted while it
+// is still on the disk.
+export const CLEAR_TYPES = ['all', 'storage', 'local'];
+
+export function validateClearType(clearType) {
+  if (!CLEAR_TYPES.includes(clearType)) {
+    return `The clear type must be one of: ${CLEAR_TYPES.join(', ')}`;
+  }
+  return null;
+}
+
 export function validateChannelPayload(payload, requiredFields) {
   if (!payload || typeof payload !== 'object') return 'Invalid payload';
   for (const field of requiredFields) {

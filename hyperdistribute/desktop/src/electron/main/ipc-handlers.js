@@ -20,9 +20,17 @@ import {
   validateChannelDescription,
   validateChannelVersion,
   validateChannelPayload,
+  validateClearType,
 } from './ipc-validation.js';
 
 const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = channels;
+
+// The name of the data of a clear type - it is shown in the confirmation.
+const CLEAR_TYPE_LABELS = {
+  all: 'the storage and the local folder',
+  storage: 'the storage',
+  local: 'the local folder',
+};
 
 // Registers the handlers and starts the backend service.
 //
@@ -274,15 +282,41 @@ export async function setupIpcHandlers({ getMainWindow, isTrustedIpcSender, chan
       return result;
     });
 
+    // Clears the storage and/or the local folder of a channel.
+    //
+    // This deletes files. The channel is stopped by the backend first (the
+    // storage of a running channel is locked), and the user has to confirm
+    // the deletion in a dialog of the main process - the renderer cannot
+    // confirm on behalf of the user.
     handle(IPC_CHANNELS.CHANNEL_CLEAR, async (event, { id, clearType }) => {
       const validationError = validateChannelPayload({ id }, ['id']);
       if (validationError) throw new Error(validationError);
+      const clearTypeError = validateClearType(clearType);
+      if (clearTypeError) throw new Error(clearTypeError);
+      const channelName = channelService.getStatusSnapshot()
+        .find((entry) => entry && entry.id === id);
+      const label = channelName && channelName.name
+        ? `"${channelName.name}"`
+        : `"${id}"`;
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        buttons: ['Cancel', 'Clear'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Clear channel data',
+        message: `Clear ${CLEAR_TYPE_LABELS[clearType]} of the channel ${label}?`,
+        detail: 'The files are deleted from the disk. This cannot be undone.',
+      });
+      if (response !== 1) {
+        throw new Error('The clearing of the channel data was cancelled.');
+      }
       // The backend reports why the data could not be cleared - the failure
       // must reach the renderer instead of being swallowed.
       const result = await channelService.clearChannelData(id, clearType);
       if (!result || result.ok !== true) {
         throw new Error((result && result.error) || `Could not clear the data of channel "${id}"`);
       }
+      return true;
     });
 
     handle(IPC_CHANNELS.CHANNEL_ADD_FILE, async (event, { id, fileName, content }) => {

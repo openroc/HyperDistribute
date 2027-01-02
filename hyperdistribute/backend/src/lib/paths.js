@@ -13,6 +13,11 @@
 const fs = require('fs');
 const path = require('path');
 
+// The names of the devices that Windows reserves. A file with such a name
+// cannot be created there - and a channel that is synced between Windows and
+// macOS would break on one of them.
+const { RESERVED_CHANNEL_NAMES: RESERVED_DEVICE_NAMES } = require('./validate');
+
 // Whether a path is below a root folder.
 function isPathInside(basePath, targetPath) {
   // Resolve both paths and check if target is inside base
@@ -73,6 +78,106 @@ function realPathOrSelf(target) {
   } catch (_) {
     return path.resolve(target);
   }
+}
+
+// Checks a file name that is written into a local folder.
+//
+// The name may contain folders ("docs/report.md"), but it has to stay inside
+// the folder: no "..", no absolute path, no control characters and no
+// reserved device name of Windows. The characters that Windows does not allow
+// in a file name are refused as well - a channel is synced between machines
+// and a name that works on macOS only would break on Windows.
+//
+// Returns { ok: true, segments } or { ok: false, error }.
+function sanitizeRelativeFilePath(input) {
+  if (typeof input !== 'string' || !input) {
+    return { ok: false, error: 'The file name is missing.' };
+  }
+  if (input.includes('\0')) {
+    return { ok: false, error: 'The file name must not contain a NUL character.' };
+  }
+
+  const segments = input.replace(/\\/g, '/').split('/');
+  const cleaned = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') {
+      return { ok: false, error: `The file name "${input}" is not a valid path.` };
+    }
+    if (segment === '..') {
+      return { ok: false, error: `The file name "${input}" must not leave the folder.` };
+    }
+    if (/[\x00-\x1f]/.test(segment)) {
+      return { ok: false, error: 'The file name must not contain control characters.' };
+    }
+    if (/[<>:"|?*]/.test(segment)) {
+      return { ok: false, error: `The file name "${input}" must not contain any of these characters: < > : " | ? *` };
+    }
+    if (/[ .]$/.test(segment)) {
+      return { ok: false, error: `The file name "${input}" must not end with a space or a dot.` };
+    }
+    // "CON" is a device, "CON.txt" is the same device with a name.
+    const device = segment.split('.')[0].toLowerCase();
+    if (RESERVED_DEVICE_NAMES.has(device)) {
+      return { ok: false, error: `"${segment}" is a reserved device name and cannot be used.` };
+    }
+    cleaned.push(segment);
+  }
+  return { ok: true, segments: cleaned };
+}
+
+// Resolves a file name inside a root folder.
+//
+// Beside the name itself the way to the file is checked: a folder on the way
+// must not be a link and the file itself must not be a link either - a write
+// would follow the link and put the file outside of the folder.
+//
+// Returns { ok: true, path, segments } or { ok: false, error }.
+function resolveSafeFilePath(root, input) {
+  const sanitized = sanitizeRelativeFilePath(input);
+  if (!sanitized.ok) return sanitized;
+
+  const rootPath = path.resolve(root);
+  const target = path.join(rootPath, ...sanitized.segments);
+  if (!isPathInside(rootPath, target)) {
+    return { ok: false, error: `The file name "${input}" must not leave the folder.` };
+  }
+
+  // Every folder on the way to the file has to be a real folder inside the
+  // root. A folder that does not exist yet is created later - it cannot be a
+  // link before it exists.
+  let current = rootPath;
+  for (const segment of sanitized.segments.slice(0, -1)) {
+    current = path.join(current, segment);
+    let stat;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if (err.code === 'ENOENT') continue;
+      return { ok: false, error: `The folder "${current}" could not be checked: ${err.message}` };
+    }
+    if (stat.isSymbolicLink()) {
+      return { ok: false, error: `The folder "${current}" is a link and cannot be used.` };
+    }
+    if (!stat.isDirectory()) {
+      return { ok: false, error: `The folder "${current}" is not a folder.` };
+    }
+  }
+
+  try {
+    const stat = fs.lstatSync(target);
+    if (stat.isSymbolicLink()) {
+      return { ok: false, error: `The file "${target}" is a link and cannot be written.` };
+    }
+    if (stat.isDirectory()) {
+      return { ok: false, error: `The file "${target}" is a folder.` };
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      return { ok: false, error: `The file "${target}" could not be checked: ${err.message}` };
+    }
+  }
+
+  return { ok: true, path: target, segments: sanitized.segments };
 }
 
 // Protects a local drive folder against symlink attacks.
@@ -163,4 +268,6 @@ module.exports = {
   resolveLinkInside,
   realPathOrSelf,
   guardLocalDrive,
+  sanitizeRelativeFilePath,
+  resolveSafeFilePath,
 };

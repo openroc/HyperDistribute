@@ -7,7 +7,7 @@
 // everything again when the application goes away.
 
 const { app, BrowserWindow, dialog } = require('electron');
-import { isAppUrl, isTrustedSender } from './trust.js';
+import { isAppUrl, isTrustedSender, DEV_APP_ORIGINS } from './trust.js';
 import { ensureHomeSkeleton, resolveAppIconPath, resolveChannelServicePath } from './app-paths.js';
 import { setupIpcHandlers } from './ipc-handlers.js';
 const { join } = require('path');
@@ -68,12 +68,20 @@ function createWindow() {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      // The preload script only needs the "electron" module and the channel
+      // names are bundled into it - the renderer never needs the file system
+      // of the system. The sandbox keeps the renderer in a process that has
+      // no access to it, so a page that slips into the window cannot read
+      // anything from the disk.
+      sandbox: true,
     },
   });
 
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173').catch((err) => {
+    // The dev server of the renderer. The same origin is the only one that
+    // is trusted (see trust.js) - the window must not end up on a page of
+    // another local process.
+    mainWindow.loadURL(DEV_APP_ORIGINS[0]).catch((err) => {
       console.error('[electron.js] Failed to load dev server:', err.message);
     });
     mainWindow.webContents.openDevTools();
