@@ -84,7 +84,7 @@ function acquireConfigLock() {
         removed += 1;
         try {
           fs.unlinkSync(LOCK_PATH);
-        } catch (_) { }
+        } catch (err) { console.warn(`Failed to remove stale lock file: ${err.message}`); }
         continue;
       }
 
@@ -100,7 +100,7 @@ function releaseConfigLock() {
   if (lock && lock.pid !== process.pid) return;
   try {
     fs.unlinkSync(LOCK_PATH);
-  } catch (_) { }
+  } catch (err) { console.warn(`Failed to release config lock: ${err.message}`); }
 }
 
 // The roles a channel can have.
@@ -280,7 +280,7 @@ function saveConfig(cfg) {
     return true;
   } catch (err) {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch (_) { }
+      try { fs.closeSync(fd); } catch (err) { console.error(`Failed to close config lock file: ${err.message}`); }
     }
     try { fs.unlinkSync(tmp); } catch (_) { }
     console.error(`Failed to save config to ${CONFIG_PATH}:`, err.message);

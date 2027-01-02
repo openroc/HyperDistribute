@@ -65,7 +65,7 @@ async function versionFileMap(drive, version) {
       });
     }
   } finally {
-    try { await checkout.close(); } catch (_) { }
+    try { await checkout.close(); } catch (err) { svc.log(`Warning: checkout close failed: ${err.message}`); }
   }
   return map;
 }
@@ -127,7 +127,7 @@ async function restoreLocalFolder(svc, inst, version) {
     return false;
   } finally {
     if (checkout) {
-      try { await checkout.close(); } catch (_) { }
+      try { await checkout.close(); } catch (err) { svc.log(`Warning: checkout close failed: ${err.message}`); }
     }
   }
 }
@@ -478,7 +478,7 @@ async function truncateChannel(svc, id, version) {
       }
       await mirror.done();
     } finally {
-      try { await checkout.close(); } catch (_) { }
+      try { await checkout.close(); } catch (err) { svc.log(`Warning: checkout close failed: ${err.message}`); }
     }
 
     // 3. The drive is truncated. The blobs of the target version are not

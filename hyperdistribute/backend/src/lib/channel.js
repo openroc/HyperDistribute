@@ -552,7 +552,7 @@ class ChannelService extends EventEmitter {
     }
 
     if (inst.discovery) {
-      try { await inst.discovery.destroy(); } catch (_) { }
+      try { await inst.discovery.destroy(); } catch (err) { this.log(`Warning: discovery destroy failed: ${err.message}`); }
     }
     if (inst.swarm) {
       const swarm = inst.swarm;
@@ -577,14 +577,14 @@ class ChannelService extends EventEmitter {
       } catch (_) { }
     }
     if (inst.driveWatcher) {
-      try { await inst.driveWatcher.return(); } catch (_) { }
+      try { await inst.driveWatcher.return(); } catch (err) { this.log(`Warning: driveWatcher return failed: ${err.message}`); }
       inst.driveWatcher = null;
     }
     if (inst.local) {
-      try { await inst.local.close(); } catch (_) { }
+      try { await inst.local.close(); } catch (err) { this.log(`Warning: local close failed: ${err.message}`); }
     }
     if (inst.drive) {
-      try { await inst.drive.close(); } catch (_) { }
+      try { await inst.drive.close(); } catch (err) { this.log(`Warning: drive close failed: ${err.message}`); }
     }
     if (inst.corestore) {
       try {
@@ -1141,7 +1141,7 @@ class ChannelService extends EventEmitter {
   async _awaitStartChain(id) {
     const chain = this.startChains.get(id);
     if (!chain) return;
-    try { await chain; } catch (_) { }
+    try { await chain; } catch (err) { this.log(`Warning: start chain failed: ${err.message}`); }
   }
 
   // The real start of a channel.

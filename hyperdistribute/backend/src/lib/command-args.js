@@ -10,6 +10,12 @@
 
 // Splits a command line into its parts. A part in double quotes keeps its
 // spaces, so a path like "C:\My Channels\Data" survives the split.
+//
+// Note: If the input has an odd number of double quotes, the `quoted` state
+// remains true for the rest of the string, causing all subsequent characters
+// to be treated as a single part. This is intentional - it avoids splitting
+// on spaces inside an "unclosed" quoted section, which the user can then
+// correct.
 function splitCommand(text) {
   const parts = [];
   let current = '';
@@ -61,6 +67,9 @@ function parseCommandArgs(parts) {
   const list = Array.isArray(parts) ? parts : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
+    // Non-string tokens are passed through as positional arguments.
+    // This preserves behavior if the caller passes mixed types,
+    // though the public API expects a string array.
     if (typeof token !== 'string') {
       positional.push(token);
       continue;
