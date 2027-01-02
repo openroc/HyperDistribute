@@ -126,17 +126,33 @@ TUI commands:
 
 | Command | Description |
 |---------|-------------|
-| `create <name> [folder]` | Create a channel and become its writer |
+| `create <name> [folder] [--desc <text>]` | Create a channel and become its writer |
 | `create <name> --replace` | Replace a channel that already carries the name (the old storage is kept aside) |
-| `join <id> [folder]` | Join an existing channel as reader |
+| `join <id> [folder] [--desc <text>]` | Join an existing channel as reader |
 | `start <id>` | Start a channel (join the swarm, begin syncing) |
 | `stop <id>` | Stop a channel and release all resources |
-| `leave <id>` | Leave a channel (reader only; asks what to clean up) |
 | `delete <id>` | Delete a channel and its stored data |
-| `info <id>` | Show detailed information about a channel |
+| `leave <id>` | Leave a channel (the local copy is kept) |
 | `list` | List all known channels |
+| `info <id> [--filter <text>]` | Show detailed information about a channel |
+| `set-desc <id> [text]` | Set the description of a channel |
+| `set-name <id> <name>` | Set the name of a channel |
+| `history <id> [--limit <n>]` | Show the version history of a channel |
+| `truncate <id> <version> [--yes]` | Roll a channel back to an older version (everything written after it is gone) |
+| `restore <id>` | Restore the local copy from the drive |
+| `add-file <id> <path>` | Add a file to the channel |
+| `delete-file <id> <path>` | Delete a file of the local folder |
+| `open-local <id>` | Open the local folder in the file manager |
+| `open-storage <id>` | Open the channel storage in the file manager |
 | `set-data-path <path>` | Change the data directory (persisted; the channels move with it) |
-| `exit` | Quit cleanly (running channels are restored on next launch) |
+| `about` | Show the version and the runtime |
+| `help` | Show the command list |
+| `exit` (or `quit`) | Quit cleanly (running channels are restored on next launch) |
+
+One word after the name is the folder, more words are the description; a folder with
+a space in its name needs the option `--folder "path"`. A channel ID may be
+shortened — the beginning of it is enough when it belongs to only one channel,
+otherwise the known channels are listed.
 
 ### Run the desktop app
 
@@ -261,16 +277,20 @@ screenshots/                # images used by this README
 donations/                  # donation QR codes (ETH / BTC)
 hyperdistribute/            # application code (npm workspaces root)
 ├── backend/                  # Node.js core + terminal UI
-│   └── src/
-│       ├── main.cjs          # CLI entry point (commander) and TUI bootstrap
-│       └── lib/
-│           ├── channel.js    # ChannelService — all business logic
-│           ├── config.js     # ~/.hyperdistribute/config.json access
-│           └── screen.js     # blessed TUI
+│   ├── src/
+│   │   ├── main.cjs          # CLI entry point (commander) and TUI bootstrap
+│   │   └── lib/
+│   │       ├── channel.js    # ChannelService — all business logic
+│   │       ├── config.js     # ~/.hyperdistribute/config.json access
+│   │       ├── command-args.js # parsing of the TUI commands (pure functions)
+│   │       ├── manifest.js   # reads the backend package manifest with a fallback
+│   │       └── screen.js     # blessed TUI
+│   └── test/                 # node:test suite of the pure functions
 ├── desktop/                  # Electron + Vue 3 GUI
 │   ├── scripts/
 │   │   ├── prepare-backend.js # vendors backend/shared sources into vendor/
 │   │   └── generate-icons.js  # writes build/icon.png|.ico|.icns
+│   ├── test/                 # node:test suite (trust / IPC validation / file tree)
 │   ├── vendor/                 # generated at build time (backend + shared sources)
 │   └── src/
 │       ├── electron/
@@ -288,6 +308,27 @@ hyperdistribute/            # application code (npm workspaces root)
 `shared/` has no `package.json`, so npm silently skips it as a workspace; it is
 imported by relative path instead, and the `vendor/` layout preserves the same
 directory depth so that path keeps working inside the packaged app.
+
+---
+
+## Tests
+
+Both packages ship a `node:test` suite that covers the pure parts of the
+implementation — the path handling, the configuration, the validation, the
+formatting, the parsing of the commands, the trust check of the IPC senders
+and the file tree. Neither a network nor a channel is needed for it:
+
+```bash
+cd hyperdistribute
+npm test              # backend and desktop
+
+cd hyperdistribute/backend && npm test
+cd hyperdistribute/desktop && npm test
+```
+
+The suites run on every push and pull request
+(`.github/workflows/test.yml`, Ubuntu and Windows, Node 24). They need no
+installed dependency.
 
 ---
 
@@ -365,8 +406,13 @@ xattr -cr /Applications/HyperDistribute.app
   re-checked against the target directory. The desktop app's rename/delete
   handlers use the same separator-aware boundary check as the backend, so a
   sibling directory with a common name prefix cannot be reached.
-- A storage that is locked by another process is **never** deleted: the error is
-  reported and the channel's data and configuration are kept.
+- A storage that is locked by another process is **not** deleted: the error is
+  reported, and the channel's data and configuration are kept — a folder that
+  stayed on the disk without a configuration entry could never be reached again.
+- `config.json` is written atomically: the new content goes to a temporary file
+  that is flushed to the disk and then renamed over the old one. A write is also
+  guarded by a lock file, so two processes that use the same data directory
+  cannot overwrite each other's configuration.
 - The local folder of a channel may not be the data directory, the storage of a
   channel or the local folder of another channel — neither in one direction nor
   in the other. Two channels that shared a folder would delete each other's
@@ -388,8 +434,9 @@ xattr -cr /Applications/HyperDistribute.app
 The current implementation has a few rough edges, documented in detail in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) § 8:
 
-- The `log4js` dependency is declared but unused; logging goes through
-  `console.log` and the TUI log panel.
+- The application ships **without an automatic update mechanism**: there is no
+  update check and no download of a new version. A new release is published on
+  the GitHub Releases page and has to be installed by hand.
 - `peer:connected` is not consumed by the renderer, so peer arrivals have no UI
   feedback.
 - The renderer cannot read or write `~/.hyperdistribute/config.json` over IPC:

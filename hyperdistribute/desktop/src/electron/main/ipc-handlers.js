@@ -6,7 +6,7 @@
 // starts the backend service, checks the payload of every call and hands the
 // work over to the service.
 //
-// The checks of the payloads live in ipc-validation.js, the paths in
+// The checks of the payloads live in ipc-validation.mjs, the paths in
 // app-paths.js. The window and the trust rules are given from the outside:
 // the main window can change while the application runs.
 
@@ -21,7 +21,7 @@ import {
   validateChannelVersion,
   validateChannelPayload,
   validateClearType,
-} from './ipc-validation.js';
+} from './ipc-validation.mjs';
 
 const { IPC_CHANNELS, WINDOW_CHANNELS, LOG_CHANNEL } = channels;
 

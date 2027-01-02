@@ -1,4 +1,4 @@
-// desktop/src/electron/main/trust.js
+// desktop/src/electron/main/trust.mjs
 //
 // Decides which senders may use the IPC bridge.
 //
@@ -7,6 +7,9 @@
 // channels, read files or delete content. Every call over the bridge is
 // therefore checked: it has to come from the window of the application and
 // from a page that belongs to the application.
+//
+// The file has the extension ".mjs" so that Node can load it directly - the
+// unit tests run against this file and not against a copy of it.
 
 import { join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';

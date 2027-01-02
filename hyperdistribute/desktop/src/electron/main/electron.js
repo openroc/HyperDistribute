@@ -2,12 +2,12 @@
 // Electron main process: the lifecycle of the application and the window.
 //
 // The IPC bridge itself lives in ipc-handlers.js, the checks of the payload
-// in ipc-validation.js and the paths of the application in app-paths.js.
+// in ipc-validation.mjs and the paths of the application in app-paths.js.
 // This file is the glue: it starts the service, opens the window and closes
 // everything again when the application goes away.
 
 const { app, BrowserWindow, dialog } = require('electron');
-import { isAppUrl, isTrustedSender, DEV_APP_ORIGINS } from './trust.js';
+import { isAppUrl, isTrustedSender, DEV_APP_ORIGINS } from './trust.mjs';
 import { ensureHomeSkeleton, resolveAppIconPath, resolveChannelServicePath } from './app-paths.js';
 import { setupIpcHandlers } from './ipc-handlers.js';
 const { join } = require('path');
@@ -27,7 +27,7 @@ ensureHomeSkeleton();
 //
 // A renderer that was hijacked - a remote page that was loaded into the
 // window, a frame with a foreign origin - must not be able to use the IPC
-// bridge. The rules live in trust.js (they are covered by the unit tests).
+// bridge. The rules live in trust.mjs (they are covered by the unit tests).
 function isTrustedAppUrl(url) {
   return isAppUrl(url, { isDev, appPath: app.getAppPath() });
 }

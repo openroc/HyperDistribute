@@ -33,7 +33,7 @@ Synchronization relies on Hyperdrive (versioned filesystem) and MirrorDrive (dif
 | Discovery | `hyperswarm` 4.x (DHT + relay, NAT traversal) |
 | Folder mirroring | `mirror-drive` 1.x, `localdrive` 2.x |
 | File watching | `chokidar` 4.x |
-| Logging | `console.log` + TUI log panel (`log4js` is still declared but **unused**, see §9) |
+| Logging | `console.log` + TUI log panel (no third-party logging library) |
 | Backend CLI | `commander` 14.x |
 | TUI | `blessed` 0.1.x, `blessed-contrib` 4.x |
 | Desktop | `electron` 35.7.5, `vue` 3.5, `pinia` 2.x, `vue-router` 4.x |
@@ -55,12 +55,15 @@ H:\code\hyperdistribute
     ├── package-lock.json         ← lockfile (staged into desktop/ during packaging, §10)
     ├── backend/                  ← Node.js core + TUI
     │   ├── package.json
-    │   └── src/
-    │       ├── main.cjs          ← CLI entry (commander) + TUI bootstrap
-    │       └── lib/
-    │           ├── channel.js     ← ChannelService — all business logic
-    │           ├── config.js      ← ~/.hyperdistribute/config.json access
-    │           └── screen.js      ← blessed TUI
+    │   ├── src/
+    │   │   ├── main.cjs          ← CLI entry (commander) + TUI bootstrap
+    │   │   └── lib/
+    │   │       ├── channel.js     ← ChannelService — all business logic
+    │   │       ├── config.js      ← ~/.hyperdistribute/config.json access (lock + atomic write)
+    │   │       ├── command-args.js← TUI command parsing (pure, unit-testable)
+    │   │       ├── manifest.js    ← reads the backend package manifest (candidate fallback)
+    │   │       └── screen.js      ← blessed TUI
+    │   └── test/                 ← node:test cases (pure functions)
     ├── desktop/                  ← Electron + Vue desktop app
     │   ├── index.html            ← renderer HTML (bootstrap imported locally)
     │   ├── vite.config.ts
@@ -82,7 +85,8 @@ H:\code\hyperdistribute
     │   │       ├── store/channel.ts ← Pinia store
     │   │       └── views/Channels.vue ← the single page
     │   ├── vendor/               ← generated at build time: backend/src + shared (≈43 KB)
-    │   └── build/                ← generated at build time: icon.png / icon.ico / icon.icns
+    │   ├── build/                ← generated at build time: icon.png / icon.ico / icon.icns
+    │   └── test/                 ← node:test cases (trust / IPC validation / file tree)
     └── shared/
         └── index.js              ← IPC channel names, roles/states, default paths
 ```
@@ -584,20 +588,25 @@ does the real boundary checking.
 
 ## 8. Known limitations
 
-1. `log4js` is declared but unused.
-2. `peer:connected` is not consumed by the renderer, so peer arrivals have no UI feedback.
-3. Configuration is not exposed over IPC: `config:get` / `config:set` never
+1. `peer:connected` is not consumed by the renderer, so peer arrivals have no UI feedback.
+2. Configuration is not exposed over IPC: `config:get` / `config:set` never
    had a main-process handler and were removed with the whitelist consolidation,
    so the renderer cannot read or write `config.json`.
-4. The GUI's Join dialog requires a local folder while the backend would generate a default `reader_*` folder.
-5. The macOS build is configured (DMG) but unverified.
-6. The NSIS installer is configured but unverified — only the unpacked Windows directory was tested.
-7. The installer is unsigned (Windows reports an "unknown publisher").
-8. Creating a channel with an existing name replaces the config entry (the old storage is kept aside, §5.1); that branch is currently unreachable and is pure defence in depth.
-9. The **macOS-specific path is not verified on hardware**: the darwin "keep the service alive on close / rebuild handlers on revive" behaviour (M1) was changed and reviewed at the code level only.
+3. The GUI's Join dialog requires a local folder while the backend would generate a default `reader_*` folder.
+4. The macOS build is produced by CI and attached to the release, but it was never installed and started on a real Mac.
+5. The NSIS installer is configured but unverified — only the unpacked Windows directory was tested.
+6. The installer is unsigned (Windows reports an "unknown publisher").
+7. The **macOS-specific path is not verified on hardware**: the darwin "keep the service alive on close / rebuild handlers on revive" behaviour (M1) was changed and reviewed at the code level only.
+8. The application ships **without an automatic update mechanism**: there is no update check and no download of a new version — a release has to be installed by hand from the GitHub Releases page.
+9. The core business logic is still not covered by automated tests: `channel.js` / `screen.js` need `hyperdrive`, `blessed`, `mirror-drive` and a real network, so the test suite only covers the pure functions (§12.1).
 
 **Fixed in this round (no longer a limitation)**
 
+- A channel with an existing name is now refused by default — `--replace` or a confirmation in the GUI is required; the old storage is renamed and kept, not deleted.
+- A locked storage is not deleted any more: the error is reported and the configuration and the data are kept.
+- The local folder is checked against overlaps: it must not be the data directory, the storage of a channel or the local folder of another channel.
+- The deletion propagation of a reader no longer removes a whole local directory that was an explicit directory entry of the drive.
+- The two unused dependencies `log4js` and `electron-updater` are gone from the dependency tree.
 - The TUI command input really gets the focus now — before, not a single command
   could be typed.
 - `Ctrl-C` leaves the TUI even while the command line reads the keys (it is
@@ -829,6 +838,40 @@ Both machines must be able to discover each other over DHT/relay.
 | Extra | — | The channels that did not fit into the TUI table were cut off (`contrib.table` holds a list with `interactive: false` as well, so the wheel handling that blessed ships does nothing) → listen to the wheel on the screen, find the panel by the position of the mouse, keep the window of the view in `_tableOffset`, three rows per notch, and show the range of the visible channels in the border title |
 | Extra | — | The CLI grew `--daemon`: a resident mode without a screen that restores the channels of the saved state (`wasRunning`), writes a log with a time stamp (the status summary only when it changes) and stops gracefully on SIGINT/SIGTERM with the exit code 0; it cannot be combined with `--screen` |
 | Extra | — | A channel that joined on another machine and stayed at 0 peers was neither visible nor self-healing → the state of the discovery is exposed (`peersDiscovered` / `discovery`, in the TUI report and on the desktop card and info dialog), a watchdog forces a new DHT query for a channel without peers (60 s → 10 min backoff) and the start is protected by a timeout (30 s — the channel runs anyway and the state becomes `timeout`) |
+
+### 12.1 Code review fixes (2026-12-30, `docs/CODE_REVIEW.md`)
+
+A full code review produced 25 findings; they were fixed in four batches (P0/P1/P2/P3). The original description and the reproduction of every finding stay in `docs/CODE_REVIEW.md`.
+
+| Batch | ID | In one sentence |
+|-------|----|----------------|
+| P0 | F-01 | `setDataPath()` really migrates the storage, the local folder and the manifests of the channels; a failure rolls everything back |
+| P0 | F-02 | The deletion chain no longer swallows errors: on a lock conflict or a failed removal the configuration and the instance are kept and the error is returned |
+| P0 | F-03 | New occupancy table for the local folders: they must not overlap the `dataPath`, a drive root or the storage / local folder of another channel |
+| P0 | F-04 | A name that already exists is now found case-insensitively and refused by default — `--replace` or a confirmation in the GUI is required |
+| P0 | F-05 | The deletion propagation of a reader no longer removes files the user put there: a directory entry only empties an empty directory, a file is unlinked without recursion |
+| P1 | F-06 | The CLI checks every return value, prints an error and ends with the exit code 1 instead of hanging forever |
+| P1 | F-07 | `doneFindingPeers()` moved into a `try/finally` in the writer — the success path releases it exactly once as well |
+| P1 | F-08 | The TUI `start` checks the return value; the close timeout at exit grew from 2 s to 10 s and warns about a storage lock that is still held |
+| P1 | F-09 | `close()` awaits the start chain of every channel before stopping them; the `startChains` entries of `joinChannel` are cleaned up |
+| P1 | F-10 | The watchdog refreshes with `Promise.allSettled` in parallel, every channel with its own 20 s timeout |
+| P1 | F-11 | A failing Electron start shows an error box and exits; `before-quit` always prevents the exit while the service is not really closed |
+| P1 | F-12 | `_listChannelFiles` became an asynchronous bounded walk (depth 24, 20 000 entries) and no longer blocks the main process |
+| P2 | F-13 | The trust domain in dev mode is narrowed to a fixed origin (localhost:5173); the renderer runs in a sandbox |
+| P2 | F-14 | The file names written into the local folder are normalized segment by segment, symlinks are checked on every level, Windows device names are refused |
+| P2 | F-15 | `channel:clear` validates the `clearType` whitelist and asks for a second confirmation in the main process |
+| P2 | F-16 | The channel info panel numbers its requests — an old response no longer overwrites a newer state |
+| P2 | F-17 | The file tree prefers a directory over a file of the same name; `..`, `.` and empty segments are filtered |
+| P2 | F-18 | The IPC channels are grouped by direction (invoke / send / on); the preload validates per group and reports a drift in the channel table |
+| P2 | F-19 | The entries of the configuration are validated one by one, a bad entry is skipped and the file is backed up; the storage path must be absolute |
+| P2 | F-20 | The truncation hint of the drive got the real number of entries; `set-name` parses the raw arguments now |
+| P3 | F-21 | New `node:test` suites (backend / desktop) and the CI workflow `.github/workflows/test.yml` |
+| P3 | F-22 | The unused dependencies `log4js` / `electron-updater` were removed, the range of `hyperswarm` was unified, the lockfile was synchronised |
+| P3 | F-23 | README and this document follow the implementation: TUI command table, limitations, dependencies and security notes |
+| P3 | F-24 | The configuration write uses a lock file, a temporary file, `fsync` and a rename — two processes cannot overwrite each other |
+| P3 | F-25 | `readBackendManifest()` falls back over several candidates and logs a warning instead of swallowing every error |
+
+Size of the suites: 55 cases in the backend, 24 in the desktop — all of them pure functions without an external dependency (paths / config / validate / format / command-args / manifest / trust / ipc-validation / fileTree).
 
 ---
 

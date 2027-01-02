@@ -1,0 +1,49 @@
+name: Test
+
+# Runs the unit tests of the repository on every push and every pull
+# request. The tests use the built-in test runner of Node and cover the pure
+# functions of the backend and of the desktop application - the paths, the
+# configuration, the formatting, the parsing of the commands and the rules
+# of the IPC bridge.
+#
+# The tests do not need any dependency: they only load the files of the
+# repository. The dependencies are not installed on purpose - a test run
+# must not depend on the packages of the network.
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Unit tests (Node ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Backend tests
+        working-directory: hyperdistribute/backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test
+
+      - name: Desktop tests
+        working-directory: hyperdistribute/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test

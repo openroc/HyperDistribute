@@ -153,7 +153,6 @@ function main() {
 
   // 自检 2：vendor 布局下 require('../../../shared/index.js') 必须成立
   const sharedIndex = require.resolve(path.join(VENDOR_DIR, 'shared', 'index.js'));
-  const expected = path.resolve(path.dirname(VENDOR_DIR), '..');
   if (!fs.existsSync(sharedIndex)) {
     console.error('[prepare-backend] 自检失败：shared/index.js 无法解析');
     process.exit(1);

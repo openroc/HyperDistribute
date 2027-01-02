@@ -8,5 +8,8 @@
     "backend",
     "desktop",
     "shared"
-  ]
+  ],
+  "scripts": {
+    "test": "npm run test --workspace hyperdistribute-backend && npm run test --workspace hyperdistribute-desktop"
+  }
 }

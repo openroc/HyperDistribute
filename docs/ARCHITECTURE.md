@@ -34,7 +34,7 @@ HyperDistribute 是一个基于 **Hypercore / Hyperdrive / Hyperswarm** 的 **P2
 | 组网发现 | `hyperswarm` 4.x（基于 DHT + relay 的 NAT 穿透发现） |
 | 目录镜像 | `mirror-drive` 1.x、`localdrive` 2.x |
 | 文件监听 | `chokidar` 4.x |
-| 日志 | `console.log` + TUI 日志面板（`log4js` 仍列在依赖里但**未被使用**，见 §9） |
+| 日志 | `console.log` + TUI 日志面板（无第三方日志库依赖） |
 | 后端 CLI | `commander` 14.x |
 | TUI | `blessed` 0.1.x、`blessed-contrib` 4.x |
 | 桌面端 | `electron` 35.7.5、`vue` 3.5、`pinia` 2.x、`vue-router` 4.x |
@@ -56,12 +56,15 @@ H:\code\hyperdistribute
     ├── package-lock.json         ← 锁文件（打包时需暂存到 desktop/，见 §10）
     ├── backend/                  ← Node.js 后端核心 + TUI
     │   ├── package.json
-    │   └── src/
-    │       ├── main.cjs          ← CLI 入口（commander）+ TUI 启动
-    │       └── lib/
-    │           ├── channel.js     ← ChannelService：全部业务逻辑（核心）
-    │           ├── config.js      ← ~/.hyperdistribute/config.json 读写
-    │           └── screen.js      ← blessed TUI 界面
+    │   ├── src/
+    │   │   ├── main.cjs          ← CLI 入口（commander）+ TUI 启动
+    │   │   └── lib/
+    │   │       ├── channel.js     ← ChannelService：全部业务逻辑（核心）
+    │   │       ├── config.js      ← ~/.hyperdistribute/config.json 读写（加锁 + 原子写）
+    │   │       ├── command-args.js← TUI 命令解析（纯函数，可单测）
+    │   │       ├── manifest.js    ← 后端包信息读取（多候选回退）
+    │   │       └── screen.js      ← blessed TUI 界面
+    │   └── test/                 ← node:test 用例（纯函数）
     ├── desktop/                  ← Electron + Vue 桌面端
     │   ├── index.html            ← 渲染进程 HTML（本地引入 bootstrap）
     │   ├── vite.config.ts        ← Vite + electron 插件配置
@@ -83,7 +86,8 @@ H:\code\hyperdistribute
     │   │       ├── store/channel.ts ← Pinia store：频道状态与操作
     │   │       └── views/Channels.vue ← 唯一页面：频道表格 + 3 个 Modal
     │   ├── vendor/               ← **构建期生成**：backend/src + shared 源码（≈43 KB）
-    │   └── build/                ← **构建期生成**：icon.png / icon.ico / icon.icns
+    │   ├── build/                ← **构建期生成**：icon.png / icon.ico / icon.icns
+    │   └── test/                 ← node:test 用例（trust / IPC 校验 / 文件树）
     └── shared/
         └── index.js              ← IPC 频道名、角色/状态枚举、默认路径常量
 ```
@@ -503,18 +507,23 @@ preload ipcRenderer.on → store.listenStatus() → 表格实时刷新
 
 **仍存在的限制**
 
-1. **`log4js` 依赖未使用**，日志实际走 `console.log` / TUI 日志面板。
-2. **`peer:connected` 事件未被渲染进程消费**，peer 上线没有 UI 反馈。
-3. **配置不经 IPC 暴露**：`config:get` / `config:set` 从未实现主进程 handler，已随白名单收敛一并删除，渲染进程无法读写 `config.json`。
-4. **`channel:join` 强制要求 `localDataFolder`**（IPC 层），而后端允许省略并自动生成 `reader_*` 目录 —— 两端口径不一致。
-5. **macOS 构建未验证**：打包配置里保留了 dmg target，但只在 Windows 上验证过免安装目录。
-6. **NSIS 安装包未验证**：只验证了 `electron-builder --dir --win` 的免安装目录产物。
-7. **安装包未签名**：Windows 上会显示"未知发布者"。
-8. **同名创建频道**会替换配置项（旧 storage 改名保留，见 §5.1）；该分支目前不可达，属防御性加固。
-9. **macOS 专属路径未实机验证**：darwin 下的"关窗不销毁服务 / 复活重建 handler"（M1）只做了代码层改动与逻辑审查，没有在 macOS 机器上跑过。
+1. **`peer:connected` 事件未被渲染进程消费**，peer 上线没有 UI 反馈。
+2. **配置不经 IPC 暴露**：`config:get` / `config:set` 从未实现主进程 handler，已随白名单收敛一并删除，渲染进程无法读写 `config.json`。
+3. **`channel:join` 强制要求 `localDataFolder`**（IPC 层），而后端允许省略并自动生成 `reader_*` 目录 —— 两端口径不一致。
+4. **macOS 构建未实机验证**：CI 能构建 DMG 并挂到 Release，但没有在真实 Mac 上安装并启动过。
+5. **NSIS 安装包未验证**：只验证了 `electron-builder --dir --win` 的免安装目录产物。
+6. **安装包未签名**：Windows 上会显示"未知发布者"。
+7. **macOS 专属路径未实机验证**：darwin 下的"关窗不销毁服务 / 复活重建 handler"（M1）只做了代码层改动与逻辑审查，没有在 macOS 机器上跑过。
+8. **不含自动更新机制**：应用内没有更新检查与下载，新版本需从 GitHub Releases 手动安装。
+9. **核心业务逻辑仍无自动化覆盖**：`channel.js` / `screen.js` 依赖 `hyperdrive`、`blessed`、`mirror-drive` 与真实网络，测试套件只覆盖纯函数部分（见 §12.1）。
 
 **本轮已解决（不再列为限制）**
 
+- 同名频道现在默认拒绝创建，必须显式 `--replace` 或在 GUI 中二次确认；旧 storage 改名保留而非删除。
+- 删除频道时若 storage 被其它进程占用，报错并保留配置与数据，不再吞掉错误后删配置。
+- 本地目录的重叠与独占校验已补齐：本地目录不得与数据目录、其它频道的 storage 或本地目录重叠。
+- reader 的删除传播不再递归删除 drive 中显式目录条目对应的整个本地目录。
+- `log4js` 与 `electron-updater` 两个无用依赖已从依赖树中移除。
 - 桌面端可直接加入陌生频道（无需手写 config）。
 - "Leave" 按钮现在有完整交互：TUI 与 Electron 都有确认弹窗，先停机再按需清理本地数据。
 - `clearChannelData('local')` 真正删除本地目录内容。
@@ -709,6 +718,40 @@ start <id>
 | 额外 | — | TUI 频道表格超出面板高度的行被直接截断（`contrib.table` 内层同样是 `interactive: false` 的 List，blessed 自带滚轮无效）→ 屏幕级监听滚轮、按鼠标位置判定面板，`_tableOffset` 维护视图窗口，每格 3 行，边框标题显示可见的频道范围 |
 | 额外 | — | CLI 新增 `--daemon`：**无屏常驻模式**，按配置里的 `wasRunning` 恢复频道并持续运行，日志带时间戳、状态摘要只在变化时写，收到 SIGINT/SIGTERM 优雅停机（退出码 0），与 `--screen` 互斥 |
 | 额外 | — | 跨机器「join 后长期 Peers 0」既看不见也不会自愈 → 暴露 `peersDiscovered` / `discovery` 状态（TUI `info` 面板 + 桌面端卡片与详情弹窗）+ 0 peer 看门狗（强制 DHT 重查，60s→10min 退避）+ 启动超时（30s，超时也置 running 并记 `timeout`） |
+
+### 12.1 代码评审修复（2026-12-30，`docs/CODE_REVIEW.md`）
+
+一次完整的代码评审共 25 条发现，按 P0/P1/P2/P3 四批修复。原始描述与复现场景保留在 `docs/CODE_REVIEW.md`。
+
+| 批次 | 编号 | 一句话 |
+|------|------|--------|
+| P0 | F-01 | `setDataPath()` 真正迁移频道存储、本地目录与 manifests，失败整体回滚 |
+| P0 | F-02 | 删除链路不再吞错误：锁冲突或删除失败时保留配置与实例并向上返回错误 |
+| P0 | F-03 | 新增本地目录占用表：禁止与 `dataPath`、盘符根、其它频道的 storage/localDataFolder 重叠 |
+| P0 | F-04 | 同名频道改为大小写不敏感查重 + 默认拒绝，`--replace` / GUI 二次确认后才替换 |
+| P0 | F-05 | reader 删除传播不再递归删除用户自放文件：目录条目只删空目录，文件用非递归 unlink |
+| P1 | F-06 | CLI 各命令检查返回值，失败输出错误并以退出码 1 结束，不再永久挂起 |
+| P1 | F-07 | writer 的 `doneFindingPeers()` 移入 `try/finally`，成功路径也恰好释放一次 |
+| P1 | F-08 | TUI `start` 检查返回值；退出关闭超时从 2s 延长到 10s，超时明确警告存储锁 |
+| P1 | F-09 | `close()` 先 await 各频道启动链再统一停止；`joinChannel` 的 `startChains` 条目及时清理 |
+| P1 | F-10 | 看门狗改为 `Promise.allSettled` 并发刷新，每频道独立 20 秒超时 |
+| P1 | F-11 | Electron 启动失败弹错误框并退出；`before-quit` 在服务未真正关闭时一律阻止退出 |
+| P1 | F-12 | `_listChannelFiles` 改为异步有界遍历（深度 24 / 条目 20000），不再阻塞主进程 |
+| P2 | F-13 | dev 模式的 IPC 信任域收紧为固定 origin（localhost:5173），渲染进程改为 sandbox 运行 |
+| P2 | F-14 | 写入本地目录的文件名分段规范化并逐级检查符号链接，拒绝 Windows 保留设备名 |
+| P2 | F-15 | `channel:clear` 校验 `clearType` 白名单并在主进程弹二次确认 |
+| P2 | F-16 | 频道信息面板按请求序号取舍响应，旧响应不再覆盖新状态 |
+| P2 | F-17 | 文件树合并目录优先于同名文件，`..` / `.` / 空段被过滤 |
+| P2 | F-18 | IPC 通道按调用方向分组（invoke / send / on），preload 按组校验并报告通道表漂移 |
+| P2 | F-19 | 配置的频道条目逐条校验，坏条目跳过并备份原文件；存储路径必须是绝对路径 |
+| P2 | F-20 | drive 截断提示补上条目总数；`set-name` 改用原始参数解析 |
+| P3 | F-21 | 新增 `node:test` 套件（backend / desktop）与 CI 工作流 `.github/workflows/test.yml` |
+| P3 | F-22 | 移除无用依赖 `log4js` / `electron-updater`，统一 `hyperswarm` 版本区间，同步 lockfile |
+| P3 | F-23 | README 与本文档按实现修订：TUI 命令表、限制清单、依赖与安全说明 |
+| P3 | F-24 | 配置写入加锁文件 + 临时文件 + fsync + rename，跨进程不互相覆盖 |
+| P3 | F-25 | `readBackendManifest()` 改为多候选回退 + 警告日志，不再吞掉所有错误 |
+
+测试规模：backend 55 项、desktop 24 项，全部为无外部依赖的纯函数用例（paths / config / validate / format / command-args / manifest / trust / ipc-validation / fileTree）。
 
 ---
 

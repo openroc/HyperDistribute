@@ -1,4 +1,4 @@
-// desktop/src/electron/main/ipc-validation.js
+// desktop/src/electron/main/ipc-validation.mjs
 //
 // The checks of the payloads that come over the IPC bridge.
 //
@@ -9,6 +9,9 @@
 // The rules of the backend itself live in the backend (backend/src/lib/
 // validate.js). These checks are the second line of defence - they catch the
 // obvious mistakes in the renderer before they cost a round trip.
+//
+// The file has the extension ".mjs" so that Node can load it directly - the
+// unit tests run against this file and not against a copy of it.
 
 // Maximum size of a file that may be added through the IPC bridge.
 export const MAX_FILE_CONTENT_BYTES = 10 * 1024 * 1024;

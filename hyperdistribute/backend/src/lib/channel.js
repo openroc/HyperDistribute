@@ -13,6 +13,7 @@ const chokidar = require('chokidar');
 
 const { CHANNEL_ROLE, CHANNEL_STATUS, IPC_CHANNELS } = require('../../../shared/index.js');
 const { loadConfig, saveConfig, getDataPath, ensureDir } = require('./config');
+const { readBackendManifest } = require('./manifest');
 const { isPathInside, guardLocalDrive, resolveSafeFilePath } = require('./paths');
 const { validateChannelName, normalizeChannelDescription } = require('./validate');
 const {
@@ -31,24 +32,12 @@ const {
   truncateChannel,
 } = require('./history');
 
-let backendManifest = null;
-
 // The manifest of this backend.
 //
 // It is read once and then kept: the file does not change while the
-// application runs. The manifest sits next to the "src" folder of the
-// backend - in the desktop application it is the copy in "vendor/backend".
-function readBackendManifest() {
-  if (backendManifest) return backendManifest;
-  backendManifest = {};
-  try {
-    const manifestPath = join(__dirname, '..', '..', 'package.json');
-    backendManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  } catch (_) {
-    backendManifest = {};
-  }
-  return backendManifest;
-}
+// application runs. The reading itself lives in lib/manifest.js - it knows
+// the places the manifest can be and it reports what went wrong when none
+// of them can be read.
 
 // How many entries of a listing (local folder or drive) are returned by
 // default, and the upper bound the UI may ask for.
